@@ -48,7 +48,7 @@ winres = "0.1.12"
 cpal = { version = "0.18.2" }
 anyhow = "1"
 crossbeam-channel = "0.5.17"
-ctrlc = { version = "3.5.3", features = ["termination"], optional = true }
+ctrlc = { version = "3.5.4", features = ["termination"], optional = true }
 dasp_sample = "0.11.0"
 dirs = "7.0.0"
 ecow = "0.3.1"
@@ -67,7 +67,7 @@ hashbrown = { version = "0.17.2", default-features = false, features = [
 htmlescape = "0.3.1"
 if-addrs = "0.15.0"
 lexopt = "0.3.2"
-local-ip-address = { version = "0.6.13", optional = true }
+local-ip-address = { version = "0.6.15", optional = true }
 log = { version = "0.4.35", features = [
     "max_level_trace",
     "release_max_level_debug",
@@ -81,7 +81,7 @@ sys-locale = "0.3"
 tiny_http_dh = { version = "0.12.4" }
 toml = "1.2.3"
 unic-langid = "0.9.6"
-ureq = { version = "3.5.2", default-features = false, features = [
+ureq = { version = "3.6.0", default-features = false, features = [
     "charset",
     "gzip",
 ] }

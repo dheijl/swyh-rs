@@ -19,8 +19,7 @@ use crate::{
 };
 use crossbeam_channel::{Receiver, Sender};
 use ecow::EcoString;
-#[cfg(debug_assertions)]
-#[cfg(all(test, debug_assertions))]
+#[cfg(test)]
 use fastrand::Rng;
 use log::debug;
 use std::{

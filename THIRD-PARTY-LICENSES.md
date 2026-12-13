@@ -6,7 +6,7 @@ swyh-rs uses the FLTK GUI toolkit (<https://fltk.org>) through fltk-rs.
 
 ## Overview
 
-- MIT License (206)
+- MIT License (205)
 - BSD 3-Clause "New" or "Revised" License (17)
 - Apache License 2.0 (2)
 - Unicode License v3 (2)
@@ -82,7 +82,7 @@ Used by:
 - httpdate 1.0.3 (<https://github.com/pyfisch/httpdate>)
 - ident_case 1.0.1 (<https://github.com/TedDriggs/ident_case>)
 - if-addrs 0.16.0 (<https://github.com/messense/if-addrs>)
-- indexmap 2.14.2 (<https://github.com/indexmap-rs/indexmap>)
+- indexmap 2.15.0 (<https://github.com/indexmap-rs/indexmap>)
 - intl-memoizer 0.5.3 (<https://github.com/projectfluent/fluent-rs>)
 - intl_pluralrules 7.0.2 (<https://github.com/zbraniecki/pluralrules>)
 - itoa 1.0.19 (<https://github.com/dtolnay/itoa>)
@@ -141,7 +141,6 @@ Used by:
 - rustc-hash 2.1.4 (<https://github.com/rust-lang/rustc-hash>)
 - rustix 1.1.6 (<https://github.com/bytecodealliance/rustix>)
 - rustversion 1.0.23 (<https://github.com/dtolnay/rustversion>)
-- safe_arch 1.2.0 (<https://github.com/Lokathor/safe_arch>)
 - scopeguard 1.2.0 (<https://github.com/bluss/scopeguard>)
 - serde 1.0.230 (<https://github.com/serde-rs/serde>)
 - serde_core 1.0.230 (<https://github.com/serde-rs/serde>)
@@ -153,7 +152,7 @@ Used by:
 - simplelog 0.12.2 (<https://github.com/drakulix/simplelog.rs>)
 - slab 0.4.12 (<https://github.com/tokio-rs/slab>)
 - smallvec 1.16.6 (<https://github.com/smallvec/smallvec>)
-- socket2 0.6.5 (<https://github.com/rust-lang/socket2>)
+- socket2 0.6.7 (<https://github.com/rust-lang/socket2>)
 - strsim 0.11.1 (<https://github.com/rapidfuzz/strsim-rs>)
 - swyh-rs 1.21.2 (<https://github.com/dheijl/swyh-rs/>)
 - syn 2.0.119 (<https://github.com/dtolnay/syn>)
@@ -185,7 +184,7 @@ Used by:
 - wasm-bindgen-macro-support 0.2.130 (<https://github.com/wasm-bindgen/wasm-bindgen/tree/main/crates/macro-support>)
 - wasm-bindgen-shared 0.2.130 (<https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/shared>)
 - web-sys 0.3.107 (<https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/web-sys>)
-- wide 1.7.1 (<https://github.com/Lokathor/wide>)
+- wide 1.8.0 (<https://github.com/Lokathor/wide>)
 - winapi 0.3.9 (<https://github.com/retep998/winapi-rs>)
 - winapi-easy 0.3.0
 - winapi-i686-pc-windows-gnu 0.4.0 (<https://github.com/retep998/winapi-rs>)

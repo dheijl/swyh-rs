@@ -57,7 +57,7 @@ fn quantize_and_pack<'b, 's, Q, P>(
     P: Fn(&[i32; 4], &mut [u8]),
 {
     chunks_iter.for_each(|(bch, sch)| {
-        pack(&quantize(f32x4::new(*sch)), bch);
+        pack(&quantize(f32x4::from_array(*sch)), bch);
     });
 }
 
@@ -1188,7 +1188,7 @@ mod tests {
             let mut expected = Vec::new();
             for g in &TEST_GROUPS {
                 let mut b = vec![0u8; fmt.bytes_per_group()];
-                pack(&quantize(f32x4::new(*g)), &mut b);
+                pack(&quantize(f32x4::from_array(*g)), &mut b);
                 expected.extend(b);
             }
             assert_eq!(convert_groups(fmt, &TEST_GROUPS), expected, "{fmt:?}");

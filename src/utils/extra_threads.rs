@@ -99,7 +99,7 @@ pub fn run_rms_monitor(
                 total_samples += samples.len();
                 let (chunks, remainder) = samples.as_chunks::<4>();
                 ch_sum = chunks.iter().fold(ch_sum, |acc, x| {
-                    let f4 = f32x4::new(*x);
+                    let f4 = f32x4::from_array(*x);
                     f4.mul_add(f4, acc)
                 });
                 debug_assert!(remainder.is_empty() || remainder.len() == 2);

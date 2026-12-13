@@ -1,6 +1,6 @@
 [package]
 resolver = "3"
-rust-version = "1.99.1"
+rust-version = "1.100.0"
 authors = [
     "dheijl",
     "joshuamegnauth54",
@@ -45,7 +45,7 @@ required-features = ["cli"]
 winres = "0.1.12"
 
 [dependencies]
-cpal = { version = "0.18.3" }
+cpal = { version = "0.18.2" }
 anyhow = "1"
 crossbeam-channel = "0.5.17"
 ctrlc = { version = "3.5.4", features = ["termination"], optional = true }
@@ -75,7 +75,7 @@ log = { version = "0.4.35", features = [
 ] }
 mimalloc = { version = "0.1.52" }
 serde = { version = "1.0.230", features = ["derive"] }
-socket2 = "0.6.5"
+socket2 = "0.6.7"
 simplelog = { version = "0.12.2", features = ["local-offset"] }
 sys-locale = "0.3"
 tiny_http_dh = { version = "0.12.4" }
@@ -85,7 +85,7 @@ ureq = { version = "3.6.0", default-features = false, features = [
     "charset",
     "gzip",
 ] }
-wide = "1.7.1"
+wide = "1.8.0"
 xml = "1.4.0"
 arc-swap = "1.9.5"
 
@@ -115,7 +115,7 @@ harness = false
 #figura = { git = "https://github.com/dheijl/figura_dh" }
 #fltk = { git = "https://github.com/fltk-rs/fltk-rs" }
 #tiny_http = { git = "https://github.com/dheijl/tiny-http-dh" }
-cpal = { git = "https://github.com/RustAudio/cpal.git", branch = "stable-0.18" }
+#cpal = { git = "https://github.com/RustAudio/cpal.git", branch = "stable-0.18" }
 #cpal = { git = "https://github.com/RustAudio/cpal.git" }
 #flac-bound = { git = "https://github.com/dheijl/flac-bound" }
 #flac-bound = { git = "https://github.com/nabijaczleweli/flac-bound" }

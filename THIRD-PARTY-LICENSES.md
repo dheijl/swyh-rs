@@ -74,7 +74,7 @@ Used by:
 - futures-core 0.3.34 (<https://github.com/rust-lang/futures-rs>)
 - futures-task 0.3.34 (<https://github.com/rust-lang/futures-rs>)
 - futures-util 0.3.34 (<https://github.com/rust-lang/futures-rs>)
-- getset 0.1.7 (<https://github.com/jbaublitz/getset>)
+- getset 0.1.8 (<https://github.com/jbaublitz/getset>)
 - hashbrown 0.17.2 (<https://github.com/rust-lang/hashbrown>)
 - htmlescape 0.3.1 (<https://github.com/veddan/rust-htmlescape>)
 - http 1.6.0 (<https://github.com/hyperium/http>)

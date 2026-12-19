@@ -1512,7 +1512,6 @@ impl MainForm {
 
         let app_version = format!("{APP_VERSION}(build: {})", APP_DATE.unwrap_or("beta"));
 
-        let title_color: Color = Color::from_u32(0x00e6_fff0);
         let app = app::App::default().with_scheme(app::Scheme::Gtk);
         app::background(247, 247, 247);
         // never open taller than the screen's work area (minus room for the title bar),
@@ -1550,9 +1549,8 @@ impl MainForm {
         let mut flx_title = Flex::new(0, 0, GW, 25, "");
         flx_title.end();
         let mut opt_frame = Frame::new(0, 0, 0, 25, "").with_align(Align::Center);
-        opt_frame.set_frame(FrameType::BorderBox);
+        style_caption(&mut opt_frame);
         opt_frame.set_label(&fl!("config-options"));
-        opt_frame.set_color(title_color);
         flx_title.add(&opt_frame);
         vpack.add(&flx_title);
 
@@ -1607,9 +1605,8 @@ impl MainForm {
         let mut flx_buttons_title = Flex::new(0, 0, GW, 25, "");
         flx_buttons_title.end();
         let mut frame = Frame::new(0, 0, FW, 25, "").with_align(Align::Center);
-        frame.set_frame(FrameType::BorderBox);
+        style_caption(&mut frame);
         frame.set_label(&fl!("upnp-devices", "addr" = local_addr));
-        frame.set_color(title_color);
         // right-click on the header un-hides all previously hidden renderers
         frame.handle({
             let config_changed = config_changed.clone();
@@ -2166,6 +2163,16 @@ fn style_play_button(b: &mut LightButton) {
     b.set_frame(FrameType::ThinUpBox);
     b.set_color(palette::raised_face());
     b.set_selection_color(palette::accent_green());
+}
+
+/// caption (title) frame whose face follows the current theme: the color is
+/// picked just before each draw, so it is right regardless of when the theme
+/// is applied (at startup after the frame is built, or changed live)
+fn style_caption(f: &mut Frame) {
+    f.set_frame(FrameType::BorderBox);
+    // run our draw callback before the box is drawn
+    f.super_draw_first(false);
+    f.draw(|f| f.set_color(palette::caption_face()));
 }
 
 /// volume slider without its own background box, so only the groove and the

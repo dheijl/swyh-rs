@@ -2,7 +2,8 @@
 //!
 //! The level meter's green/yellow/red zones and the renderer controls (play
 //! button light, volume slider) use the same accent colors, darkened a bit on
-//! light theme backgrounds so they keep enough contrast.
+//! light theme backgrounds so they keep enough contrast. The caption frames
+//! get a face that keeps contrast with the theme's foreground (label) color.
 
 #![cfg(feature = "gui")]
 use fltk::enums::Color;
@@ -19,6 +20,12 @@ const LIT_DARKEN_TO: f32 = 0.6;
 /// share of white blended into a raised widget face on dark backgrounds, so
 /// its thin frame shading stays visible
 const FACE_LIFT_DARK: f32 = 0.12;
+
+/// the caption frames' mint face, as used on light themes
+const CAPTION_MINT: Color = Color::from_rgb(0xe6, 0xff, 0xf0);
+/// share of accent green blended into the background for the caption face on
+/// dark themes
+const CAPTION_TINT_DARK: f32 = 0.18;
 
 /// relative luminance (0.0 = black ..= 1.0 = white) of the current theme
 /// background color
@@ -64,6 +71,20 @@ pub fn raised_face() -> Color {
     )
 }
 
+/// caption (title) frame face for the current theme: the pale mint on light
+/// themes, a subtle green tint of the background on dark ones, so the theme's
+/// foreground label color keeps its contrast
+#[must_use]
+pub fn caption_face() -> Color {
+    caption_face_for(background_luminance())
+}
+
+/// caption frame face for the given background luminance
+fn caption_face_for(luminance: f32) -> Color {
+    let dark_face = Color::color_average(GREEN, Color::Background, CAPTION_TINT_DARK);
+    Color::color_average(CAPTION_MINT, dark_face, lightness_ramp(luminance))
+}
+
 /// `color` darkened as needed for the given background luminance
 #[must_use]
 pub fn lit(color: Color, luminance: f32) -> Color {
@@ -103,5 +124,15 @@ mod tests {
         assert_eq!(face_weight(1.0), 1.0);
         let mid = face_weight(0.5);
         assert!(mid > 1.0 - FACE_LIFT_DARK && mid < 1.0);
+    }
+
+    #[test]
+    fn caption_face_light_themes_keep_mint() {
+        let mint = CAPTION_MINT.to_rgb();
+        assert_eq!(caption_face_for(LIT_DARKEN_TO).to_rgb(), mint);
+        assert_eq!(caption_face_for(1.0).to_rgb(), mint);
+        // dark themes get a darker face than the mint
+        let (r, g, b) = caption_face_for(0.0).to_rgb();
+        assert!(r < mint.0 && g < mint.1 && b < mint.2);
     }
 }

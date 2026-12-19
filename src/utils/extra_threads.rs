@@ -2,14 +2,14 @@
 //!
 //! [`run_ssdp_updater`] periodically discovers DLNA/OpenHome renderers via SSDP.
 //! [`run_rms_monitor`] computes per-channel RMS values using SSE SIMD and updates
-//! the GUI level meters at 10 Hz.
+//! the GUI level meter (dBFS + peak hold) at 10 Hz.
 
 #![cfg(feature = "gui")]
 use std::{sync::atomic::Ordering, thread, time::Duration};
 
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 use ecow::EcoString;
-use fltk::{app, misc::Progress};
+use fltk::app;
 use hashbrown::HashMap;
 use log::info;
 use wide::f32x4;
@@ -19,6 +19,7 @@ use crate::{
     enums::messages::MessageType,
     globals::statics::{ONE_MINUTE, RUN_RMS_MONITOR},
     rendercontrol::{Renderer, WavData, discover, new_agent},
+    ui::level_meter::{LevelMeter, PeakHold, rms_to_dbfs},
 };
 
 /// run the `ssdp_updater` - thread that periodically runs ssdp discovery
@@ -66,18 +67,13 @@ pub fn run_ssdp_updater(
 /// and show the values in the UI
 /// sums left and right channel samples, 4 samples at a time (SSE SIMD)
 /// the wave_reader makes sure that we always have stereo (2 channels)
-pub fn run_rms_monitor(
-    wd: WavData,
-    rms_receiver: &Receiver<AudioSamples>,
-    mut rms_frame_l: Progress,
-    mut rms_frame_r: Progress,
-) {
-    const F32_TO_I16: f32 = (i16::MAX as f32) + 1.0;
+pub fn run_rms_monitor(wd: WavData, rms_receiver: &Receiver<AudioSamples>, mut meter: LevelMeter) {
     // compute # of samples needed to get a 10 Hz refresh rate
     let samples_per_update = ((wd.sample_rate * u32::from(wd.channels)) / 10) as usize;
     let mut total_samples = 0usize;
     let mut ch_sum = f32x4::splat(0f32);
     let mut channel_drained = false;
+    let mut peaks = [PeakHold::default(); 2];
     loop {
         // avoid the Crossbeam spin loops in Backoff
         if !RUN_RMS_MONITOR.load(Ordering::Relaxed) {
@@ -87,6 +83,7 @@ pub fn run_rms_monitor(
                 channel_drained = true;
                 ch_sum = f32x4::splat(0f32);
                 total_samples = 0;
+                peaks.iter_mut().for_each(PeakHold::reset);
             }
             thread::sleep(Duration::from_millis(250));
             continue;
@@ -108,13 +105,13 @@ pub fn run_rms_monitor(
                     ch_sum = f4.mul_add(f4, ch_sum);
                 }
             }
-            // no samples: clear RMS widgets and reset accumulators
+            // no samples: clear the meter and reset accumulators
             Err(RecvTimeoutError::Timeout) => {
                 ch_sum = f32x4::splat(0f32);
                 total_samples = 0;
-                if rms_frame_l.value() != 0f64 || rms_frame_r.value() != 0f64 {
-                    rms_frame_l.set_value(0f64);
-                    rms_frame_r.set_value(0f64);
+                peaks.iter_mut().for_each(PeakHold::reset);
+                if meter.is_active() {
+                    meter.reset();
                     app::awake();
                 }
             }
@@ -127,13 +124,15 @@ pub fn run_rms_monitor(
         if total_samples >= samples_per_update {
             let rms = ch_sum.to_array();
             let samples_per_channel = (total_samples / wd.channels as usize) as f32;
-            // compute rms and scale to I16
-            let rms_l = f64::from(((rms[0] + rms[2]) / samples_per_channel).sqrt() * F32_TO_I16);
-            let rms_r = f64::from(((rms[1] + rms[3]) / samples_per_channel).sqrt() * F32_TO_I16);
+            // compute rms in dBFS (full scale = 1.0)
+            let rms_db = [
+                rms_to_dbfs(((rms[0] + rms[2]) / samples_per_channel).sqrt()),
+                rms_to_dbfs(((rms[1] + rms[3]) / samples_per_channel).sqrt()),
+            ];
+            let peak_db = [peaks[0].update(rms_db[0]), peaks[1].update(rms_db[1])];
             ch_sum = f32x4::splat(0f32);
             total_samples = 0;
-            rms_frame_l.set_value(rms_l);
-            rms_frame_r.set_value(rms_r);
+            meter.set_levels(rms_db, peak_db);
             app::awake();
         }
     }

@@ -21,6 +21,7 @@ use crate::{
     },
     rendercontrol::{Renderer, StreamInfo, WavData},
     slimproto::types::SlimRenderer,
+    ui::level_meter::LevelMeter,
     utils::{configuration::Configuration, i18n, traits::FwSlashPipeEscape, ui_logger::*},
 };
 use fltk::{
@@ -33,7 +34,6 @@ use fltk::{
     image::SvgImage,
     input::IntInput,
     menu::Choice,
-    misc::Progress,
     prelude::*,
     text::{StyleTableEntry, TextBuffer, TextDisplay},
     valuator::{Counter, HorNiceSlider},
@@ -138,8 +138,7 @@ pub struct MainForm {
     pub auto_reconnect: CheckButton,
     pub enable_slimproto: CheckButton,
     pub show_rms: CheckButton,
-    pub rms_mon_l: Progress,
-    pub rms_mon_r: Progress,
+    pub rms_meter: LevelMeter,
     pub tb: Browser,
     flx_feedback: Flex,
     status_buf: TextBuffer,
@@ -163,11 +162,17 @@ pub struct MainForm {
 const GW: i32 = 640;
 const ROW_H: i32 = 25;
 // config tab geometry, shared by every per-tab builder below
-const TAB_H: i32 = 250;
+const TAB_H: i32 = 254;
 const TAB_BAR_H: i32 = 30;
 const INNER_H: i32 = TAB_H - TAB_BAR_H;
 const ROW_SPACING: i32 = 5;
+/// the Network tab has only 4 rows: give them a bit more room than
+/// [`ROW_SPACING`] so the tab doesn't look cramped at the top
+const NETWORK_ROW_SPACING: i32 = 10;
 const MARGIN: i32 = 5;
+/// height of the stereo RMS level meter below the tabs: two 6 px bars,
+/// 1 px border/gap (the old Progress meters were 20 px, [`TAB_H`] got the 4 px)
+const RMS_METER_H: i32 = 16;
 /// floor for the feedback log box height once [`MainForm::fit_to_window`]
 /// starts shrinking it to keep it inside the window: 5 lines of 12pt text
 /// (~14px each), plus room for its horizontal scrollbar and frame
@@ -236,8 +241,7 @@ struct AppTab {
     auto_reconnect: CheckButton,
     enable_slimproto: CheckButton,
     show_rms: CheckButton,
-    rms_mon_l: Progress,
-    rms_mon_r: Progress,
+    rms_meter: LevelMeter,
 }
 
 /// Status tab: read-only live summary of the current config.
@@ -833,7 +837,7 @@ impl NetworkTab {
         group.end();
         let mut network_col = Flex::new(0, TAB_BAR_H, GW, INNER_H, "");
         network_col.set_type(FlexType::Column);
-        network_col.set_spacing(ROW_SPACING);
+        network_col.set_spacing(NETWORK_ROW_SPACING);
         network_col.set_margin(MARGIN);
         network_col.end();
 
@@ -1114,7 +1118,7 @@ impl AppTab {
 
     /// RMS monitor enable checkbox plus its two level meters — paired because
     /// the checkbox's callback resets both meters.
-    fn build_rms_monitor_controls(ctx: &TabCtx) -> (CheckButton, Progress, Progress) {
+    fn build_rms_monitor_controls(ctx: &TabCtx) -> (CheckButton, LevelMeter) {
         let config = ctx.config;
         let default_sample_rate = ctx.default_sample_rate;
 
@@ -1123,25 +1127,12 @@ impl AppTab {
         if config.monitor_rms {
             show_rms.set(true);
         }
-        let mut rms_mon_l = Progress::new(0, 0, 0, 0, "");
-        let mut rms_mon_r = Progress::new(0, 0, 0, 0, "");
-        rms_mon_l.set_minimum(0.0);
-        rms_mon_l.set_maximum(16384.0);
-        rms_mon_l.set_value(0.0);
-        rms_mon_l.set_color(Color::White);
-        rms_mon_l.set_selection_color(Color::Green);
-        rms_mon_r.set_minimum(0.0);
-        rms_mon_r.set_maximum(16384.0);
-        rms_mon_r.set_value(0.0);
-        rms_mon_r.set_color(Color::White);
-        rms_mon_r.set_selection_color(Color::Green);
+        let rms_meter = LevelMeter::new(GW, RMS_METER_H);
         show_rms.set_callback({
-            let mut rms_mon_l = rms_mon_l.clone();
-            let mut rms_mon_r = rms_mon_r.clone();
+            let mut rms_meter = rms_meter.clone();
             let mut sb = ctx.status_buf.clone();
             move |b| {
-                rms_mon_l.set_value(0.0);
-                rms_mon_r.set_value(0.0);
+                rms_meter.reset();
                 let run_rms = b.is_set();
                 RUN_RMS_MONITOR.store(run_rms, Ordering::Release);
                 if get_config().monitor_rms == run_rms {
@@ -1151,7 +1142,7 @@ impl AppTab {
                 sb.set_text(&StatusTab::format_status(default_sample_rate));
             }
         });
-        (show_rms, rms_mon_l, rms_mon_r)
+        (show_rms, rms_meter)
     }
 
     /// "About..." button that pops up version, copyright and license info
@@ -1239,7 +1230,7 @@ impl AppTab {
         app_col.fixed(&flx_enable_slimproto, ROW_H);
 
         // RMS animation enable + meters
-        let (show_rms, rms_mon_l, rms_mon_r) = Self::build_rms_monitor_controls(ctx);
+        let (show_rms, rms_meter) = Self::build_rms_monitor_controls(ctx);
         let mut flx_rms = Flex::new(0, 0, GW, ROW_H, "");
         flx_rms.set_type(FlexType::Row);
         flx_rms.end();
@@ -1259,8 +1250,7 @@ impl AppTab {
             auto_reconnect,
             enable_slimproto,
             show_rms,
-            rms_mon_l,
-            rms_mon_r,
+            rms_meter,
         }
     }
 }
@@ -1594,14 +1584,8 @@ impl MainForm {
         vpack.add(&tabs);
         let _ = tabs.set_value(&status_tab.group);
 
-        // RMS level meters always visible below the tabs
-        let mut flx_rms_v = Flex::new(0, 0, GW, 20, "");
-        flx_rms_v.set_spacing(4);
-        flx_rms_v.set_type(FlexType::Column);
-        flx_rms_v.end();
-        flx_rms_v.add(&app_tab.rms_mon_l);
-        flx_rms_v.add(&app_tab.rms_mon_r);
-        vpack.add(&flx_rms_v);
+        // stereo RMS level meter always visible below the tabs
+        vpack.add(app_tab.rms_meter.widget());
 
         // hidden restart button
         let mut flx_restart = Flex::new(0, 0, GW, 25, "");
@@ -1725,8 +1709,7 @@ impl MainForm {
             auto_reconnect: app_tab.auto_reconnect,
             enable_slimproto: app_tab.enable_slimproto,
             show_rms: app_tab.show_rms,
-            rms_mon_l: app_tab.rms_mon_l,
-            rms_mon_r: app_tab.rms_mon_r,
+            rms_meter: app_tab.rms_meter,
             tb,
             flx_feedback,
             status_buf,

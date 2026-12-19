@@ -29,7 +29,7 @@ use swyh_rs::{
     },
     rendercontrol::{StreamInfo, WavData, find_matching_upnp_renderer},
     server::streaming_server::{StreamerFeedBack, run_server},
-    ui::mainform::MainForm,
+    ui::{level_meter::LevelMeter, mainform::MainForm},
     utils::{
         configuration::Configuration,
         extra_threads::{run_rms_monitor, run_ssdp_updater},
@@ -45,7 +45,7 @@ static GLOBAL: MiMalloc = MiMalloc;
 
 use cpal::{SampleFormat, SupportedBufferSize, SupportedStreamConfig, traits::StreamTrait};
 use crossbeam_channel::{Receiver, Sender, unbounded};
-use fltk::{app, misc::Progress, prelude::ButtonExt};
+use fltk::{app, prelude::ButtonExt};
 use log::{LevelFilter, debug, info};
 #[cfg(any(debug_assertions, target_os = "linux"))]
 use simplelog::{ColorChoice, CombinedLogger, ConfigBuilder, TermLogger, WriteLogger};
@@ -207,12 +207,7 @@ fn main() {
     }
 
     // start the RMS monitor thread
-    spawn_rms_monitor(
-        wd,
-        rms_channel.clone().1,
-        mf.rms_mon_l.clone(),
-        mf.rms_mon_r.clone(),
-    );
+    spawn_rms_monitor(wd, rms_channel.clone().1, mf.rms_meter.clone());
 
     // start the streaming webserver
     spawn_webserver(
@@ -609,16 +604,11 @@ fn spawn_sample_distributor(capture_rx: Receiver<AudioSamples>, rms_tx: Sender<A
 }
 
 /// spawn the RMS level-meter monitor thread
-fn spawn_rms_monitor(
-    wd: WavData,
-    rms_rx: Receiver<AudioSamples>,
-    mon_l: Progress,
-    mon_r: Progress,
-) {
+fn spawn_rms_monitor(wd: WavData, rms_rx: Receiver<AudioSamples>, meter: LevelMeter) {
     let jh = thread::Builder::new()
         .name("rms_monitor".into())
         .stack_size(THREAD_STACK)
-        .spawn(move || run_rms_monitor(wd, &rms_rx, mon_l, mon_r));
+        .spawn(move || run_rms_monitor(wd, &rms_rx, meter));
     if let Err(e) = jh {
         ui_log(
             LogCategory::Error,

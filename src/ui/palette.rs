@@ -16,6 +16,9 @@ const LIT_DARKEN_LIGHT: f32 = 0.15;
 /// background luminance range over which the lit darkening ramps in
 const LIT_DARKEN_FROM: f32 = 0.4;
 const LIT_DARKEN_TO: f32 = 0.6;
+/// share of white blended into a raised widget face on dark backgrounds, so
+/// its thin frame shading stays visible
+const FACE_LIFT_DARK: f32 = 0.12;
 
 /// relative luminance (0.0 = black ..= 1.0 = white) of the current theme
 /// background color
@@ -65,5 +68,16 @@ mod tests {
         assert_eq!(lit_weight(1.0), 1.0 - LIT_DARKEN_LIGHT);
         let mid = lit_weight(0.5);
         assert!(mid < 1.0 && mid > 1.0 - LIT_DARKEN_LIGHT);
+    }
+
+    #[test]
+    fn face_weight_ramp() {
+        // dark themes get the full lift, light themes are unchanged
+        assert_eq!(face_weight(0.0), 1.0 - FACE_LIFT_DARK);
+        assert_eq!(face_weight(LIT_DARKEN_FROM), 1.0 - FACE_LIFT_DARK);
+        assert_eq!(face_weight(LIT_DARKEN_TO), 1.0);
+        assert_eq!(face_weight(1.0), 1.0);
+        let mid = face_weight(0.5);
+        assert!(mid > 1.0 - FACE_LIFT_DARK && mid < 1.0);
     }
 }

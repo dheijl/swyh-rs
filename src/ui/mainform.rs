@@ -2159,9 +2159,12 @@ impl MainForm {
     }
 }
 
-/// thin frame and theme accent "on" light for a renderer play button
+/// thin frame and theme accent "on" light for a renderer play button; the
+/// face is lifted on dark themes, where the thin frame shading would
+/// otherwise vanish into the background
 fn style_play_button(b: &mut LightButton) {
     b.set_frame(FrameType::ThinUpBox);
+    b.set_color(palette::raised_face());
     b.set_selection_color(palette::accent_green());
 }
 

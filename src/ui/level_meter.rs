@@ -35,6 +35,12 @@ const RED: Color = Color::from_rgb(0xf0, 0x30, 0x20);
 const DIM_WEIGHT_DARK: f32 = 0.25;
 /// same on a white background: light themes need a stronger tint
 const DIM_WEIGHT_LIGHT: f32 = 0.40;
+/// share of black blended into the lit green and yellow on light backgrounds:
+/// as-is they are about as light as e.g. the Gray theme background
+const LIT_DARKEN_LIGHT: f32 = 0.15;
+/// background luminance range over which the lit darkening ramps in
+const LIT_DARKEN_FROM: f32 = 0.4;
+const LIT_DARKEN_TO: f32 = 0.6;
 /// scale ticks drawn across both bars
 const TICKS_DB: [f32; 6] = [-50.0, -40.0, -30.0, -20.0, -10.0, -3.0];
 
@@ -178,14 +184,28 @@ fn dim_weight(luminance: f32) -> f32 {
     DIM_WEIGHT_DARK + (DIM_WEIGHT_LIGHT - DIM_WEIGHT_DARK) * luminance.clamp(0.0, 1.0)
 }
 
+/// lit-zone color weight (share of the zone color, the rest is black) for a
+/// background luminance: 1.0 (unchanged) on dark backgrounds, ramping down to
+/// `1.0 - LIT_DARKEN_LIGHT` on light ones
+fn lit_weight(luminance: f32) -> f32 {
+    let t = ((luminance - LIT_DARKEN_FROM) / (LIT_DARKEN_TO - LIT_DARKEN_FROM)).clamp(0.0, 1.0);
+    1.0 - LIT_DARKEN_LIGHT * t
+}
+
 fn draw_meter(f: &mut Frame, levels: &[AtomicU32; 4]) {
     let (x, y, w, h) = (f.x(), f.y(), f.w(), f.h());
     // follow the current theme: background is FLTK's (theme-set) background
     // color, unlit zones are the zone colors blended into it
     let bg = Color::Background;
     draw::draw_rect_fill(x, y, w, h, bg);
-    let weight = dim_weight(background_luminance());
+    let luminance = background_luminance();
+    let weight = dim_weight(luminance);
     let dim = |c: Color| Color::color_average(c, bg, weight);
+    // green and yellow need some darkening to stand out on light backgrounds,
+    // red is dark enough; unlit zones keep using the undarkened colors
+    let lit_w = lit_weight(luminance);
+    let green = Color::color_average(GREEN, Color::Black, lit_w);
+    let yellow = Color::color_average(YELLOW, Color::Black, lit_w);
     let level = |i: usize| f32::from_bits(levels[i].load(Ordering::Relaxed));
 
     // 1 px border, 1 px gap between the two bars
@@ -202,8 +222,8 @@ fn draw_meter(f: &mut Frame, levels: &[AtomicU32; 4]) {
         let by = y + 1 + ch as i32 * (bar_h + 1);
         let lit = db_to_x(level(ch), bw);
         let bar = (bx, by, bar_h);
-        draw_zone(bar, 0, z_yellow, lit, GREEN, dim(GREEN));
-        draw_zone(bar, z_yellow, z_red, lit, YELLOW, dim(YELLOW));
+        draw_zone(bar, 0, z_yellow, lit, green, dim(GREEN));
+        draw_zone(bar, z_yellow, z_red, lit, yellow, dim(YELLOW));
         draw_zone(bar, z_red, bw, lit, RED, dim(RED));
 
         // peak-hold marker, 2 px wide, in the color of its zone
@@ -213,9 +233,9 @@ fn draw_meter(f: &mut Frame, levels: &[AtomicU32; 4]) {
             let color = if peak >= DB_RED {
                 RED
             } else if peak >= DB_YELLOW {
-                YELLOW
+                yellow
             } else {
-                GREEN
+                green
             };
             draw::draw_rect_fill(bx + px, by, 2, bar_h, color);
         }
@@ -258,6 +278,20 @@ mod tests {
         assert_eq!(dim_weight(2.0), DIM_WEIGHT_LIGHT);
         let mid = dim_weight(0.5);
         assert!(mid > DIM_WEIGHT_DARK && mid < DIM_WEIGHT_LIGHT);
+    }
+
+    #[test]
+    fn lit_weight_ramp() {
+        // dark themes (Black, Dark, Shake: luminance <= ~0.38) are unchanged
+        assert_eq!(lit_weight(0.0), 1.0);
+        assert_eq!(lit_weight(96.0 / 255.0), 1.0);
+        assert_eq!(lit_weight(LIT_DARKEN_FROM), 1.0);
+        // light themes (Gray: ~0.75, Tan: ~0.83) get the full darkening
+        assert_eq!(lit_weight(LIT_DARKEN_TO), 1.0 - LIT_DARKEN_LIGHT);
+        assert_eq!(lit_weight(192.0 / 255.0), 1.0 - LIT_DARKEN_LIGHT);
+        assert_eq!(lit_weight(1.0), 1.0 - LIT_DARKEN_LIGHT);
+        let mid = lit_weight(0.5);
+        assert!(mid < 1.0 && mid > 1.0 - LIT_DARKEN_LIGHT);
     }
 
     #[test]

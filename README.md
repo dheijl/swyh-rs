@@ -252,6 +252,7 @@ and restart Pipewire.
 - **Auto-resume**: automatically resume streaming if a renderer stops unexpectedly. Always try disabling _Chunked Transfer Encoding_ first to see if that alone fixes the problem before enabling Auto-resume.
 - **Auto-reconnect**: re-activate all renderers that were active when swyh-rs was last closed.
 - **RMS monitor**: enable visualisation of the RMS level (L+R channels) of the captured audio. Use this to verify that swyh-rs is actually capturing audio. Adds a negligible amount of CPU use.
+  Since 1.21.2, the meter shows -60 to 0 dBFS from left to right, with tick marks at -50, -40, -30, -20, -10 and -3 dB. The green zone ends at -12 dB, and the red zone starts at -3 dB, the RMS level of a full-scale sine wave. The small marker on each bar holds the recent peak level for 1.5 s, then falls back.
 - **Enable SlimProto**: enable or disable SlimProto (squeezelite) discovery and control, see [SlimProto (Squeezelite) support](#slimproto-squeezelite-support). Enabled by default. Changing this requires a restart.
 
 #### Status tab

@@ -36,8 +36,32 @@ pub fn background_luminance() -> f32 {
 /// `1.0 - LIT_DARKEN_LIGHT` on light ones
 #[must_use]
 pub fn lit_weight(luminance: f32) -> f32 {
-    let t = ((luminance - LIT_DARKEN_FROM) / (LIT_DARKEN_TO - LIT_DARKEN_FROM)).clamp(0.0, 1.0);
-    1.0 - LIT_DARKEN_LIGHT * t
+    1.0 - LIT_DARKEN_LIGHT * lightness_ramp(luminance)
+}
+
+/// 0.0 on dark backgrounds ..= 1.0 on light ones, ramping over the
+/// [`LIT_DARKEN_FROM`]..[`LIT_DARKEN_TO`] luminance range
+fn lightness_ramp(luminance: f32) -> f32 {
+    ((luminance - LIT_DARKEN_FROM) / (LIT_DARKEN_TO - LIT_DARKEN_FROM)).clamp(0.0, 1.0)
+}
+
+/// raised-face weight (share of the background color, the rest is white) for
+/// a background luminance: `1.0 - FACE_LIFT_DARK` on dark backgrounds, ramping
+/// up to 1.0 (unchanged) on light ones
+#[must_use]
+pub fn face_weight(luminance: f32) -> f32 {
+    1.0 - FACE_LIFT_DARK * (1.0 - lightness_ramp(luminance))
+}
+
+/// face color for raised widgets (buttons) for the current theme: the theme
+/// background, lifted a bit on dark themes
+#[must_use]
+pub fn raised_face() -> Color {
+    Color::color_average(
+        Color::Background,
+        Color::White,
+        face_weight(background_luminance()),
+    )
 }
 
 /// `color` darkened as needed for the given background luminance

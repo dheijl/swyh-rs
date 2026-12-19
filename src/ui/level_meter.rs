@@ -16,6 +16,8 @@ use std::sync::{
 
 use fltk::{draw, enums::Color, frame::Frame, prelude::*};
 
+use crate::ui::palette::{GREEN, RED, YELLOW, background_luminance, lit};
+
 /// lowest level shown on the meter (empty bar)
 pub const DB_FLOOR: f32 = -60.0;
 /// green → yellow zone boundary
@@ -27,20 +29,11 @@ const PEAK_HOLD_UPDATES: u8 = 15;
 /// peak fall-back speed after the hold time, in dB per update (10 Hz → 20 dB/s)
 const PEAK_DECAY_DB: f32 = 2.0;
 
-const GREEN: Color = Color::from_rgb(0x20, 0xd0, 0x20);
-const YELLOW: Color = Color::from_rgb(0xe8, 0xd0, 0x20);
-const RED: Color = Color::from_rgb(0xf0, 0x30, 0x20);
 /// share of the zone color in the unlit ("dim") part of a bar on a black
 /// background, the rest is the theme background color
 const DIM_WEIGHT_DARK: f32 = 0.25;
 /// same on a white background: light themes need a stronger tint
 const DIM_WEIGHT_LIGHT: f32 = 0.40;
-/// share of black blended into the lit green and yellow on light backgrounds:
-/// as-is they are about as light as e.g. the Gray theme background
-const LIT_DARKEN_LIGHT: f32 = 0.15;
-/// background luminance range over which the lit darkening ramps in
-const LIT_DARKEN_FROM: f32 = 0.4;
-const LIT_DARKEN_TO: f32 = 0.6;
 /// scale ticks drawn across both bars
 const TICKS_DB: [f32; 6] = [-50.0, -40.0, -30.0, -20.0, -10.0, -3.0];
 
@@ -168,28 +161,10 @@ fn draw_zone(bar: (i32, i32, i32), z0: i32, z1: i32, lit: i32, on: Color, off: C
     }
 }
 
-/// relative luminance (0.0 = black ..= 1.0 = white) of the current theme
-/// background color
-fn background_luminance() -> f32 {
-    // `Color::to_rgb()` looks indexed colors up in FLTK's *default* colormap,
-    // ignoring theme changes; `color_average` uses the live colormap, so
-    // "average" with weight 1.0 to resolve the background to its actual RGB
-    let (r, g, b) = Color::color_average(Color::Background, Color::Black, 1.0).to_rgb();
-    (0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b)) / 255.0
-}
-
 /// unlit-zone tint weight for a background luminance, interpolated between
 /// [`DIM_WEIGHT_DARK`] and [`DIM_WEIGHT_LIGHT`]
 fn dim_weight(luminance: f32) -> f32 {
     DIM_WEIGHT_DARK + (DIM_WEIGHT_LIGHT - DIM_WEIGHT_DARK) * luminance.clamp(0.0, 1.0)
-}
-
-/// lit-zone color weight (share of the zone color, the rest is black) for a
-/// background luminance: 1.0 (unchanged) on dark backgrounds, ramping down to
-/// `1.0 - LIT_DARKEN_LIGHT` on light ones
-fn lit_weight(luminance: f32) -> f32 {
-    let t = ((luminance - LIT_DARKEN_FROM) / (LIT_DARKEN_TO - LIT_DARKEN_FROM)).clamp(0.0, 1.0);
-    1.0 - LIT_DARKEN_LIGHT * t
 }
 
 fn draw_meter(f: &mut Frame, levels: &[AtomicU32; 4]) {
@@ -203,9 +178,8 @@ fn draw_meter(f: &mut Frame, levels: &[AtomicU32; 4]) {
     let dim = |c: Color| Color::color_average(c, bg, weight);
     // green and yellow need some darkening to stand out on light backgrounds,
     // red is dark enough; unlit zones keep using the undarkened colors
-    let lit_w = lit_weight(luminance);
-    let green = Color::color_average(GREEN, Color::Black, lit_w);
-    let yellow = Color::color_average(YELLOW, Color::Black, lit_w);
+    let green = lit(GREEN, luminance);
+    let yellow = lit(YELLOW, luminance);
     let level = |i: usize| f32::from_bits(levels[i].load(Ordering::Relaxed));
 
     // 1 px border, 1 px gap between the two bars
@@ -278,20 +252,6 @@ mod tests {
         assert_eq!(dim_weight(2.0), DIM_WEIGHT_LIGHT);
         let mid = dim_weight(0.5);
         assert!(mid > DIM_WEIGHT_DARK && mid < DIM_WEIGHT_LIGHT);
-    }
-
-    #[test]
-    fn lit_weight_ramp() {
-        // dark themes (Black, Dark, Shake: luminance <= ~0.38) are unchanged
-        assert_eq!(lit_weight(0.0), 1.0);
-        assert_eq!(lit_weight(96.0 / 255.0), 1.0);
-        assert_eq!(lit_weight(LIT_DARKEN_FROM), 1.0);
-        // light themes (Gray: ~0.75, Tan: ~0.83) get the full darkening
-        assert_eq!(lit_weight(LIT_DARKEN_TO), 1.0 - LIT_DARKEN_LIGHT);
-        assert_eq!(lit_weight(192.0 / 255.0), 1.0 - LIT_DARKEN_LIGHT);
-        assert_eq!(lit_weight(1.0), 1.0 - LIT_DARKEN_LIGHT);
-        let mid = lit_weight(0.5);
-        assert!(mid < 1.0 && mid > 1.0 - LIT_DARKEN_LIGHT);
     }
 
     #[test]

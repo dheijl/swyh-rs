@@ -21,7 +21,7 @@ use crate::{
     },
     rendercontrol::{Renderer, StreamInfo, WavData},
     slimproto::types::SlimRenderer,
-    ui::level_meter::LevelMeter,
+    ui::{level_meter::LevelMeter, palette},
     utils::{configuration::Configuration, i18n, traits::FwSlashPipeEscape, ui_logger::*},
 };
 use fltk::{
@@ -950,6 +950,7 @@ impl AppTab {
                 }
                 let name = MainForm::apply_theme(b.value() as usize);
                 debug!("New theme = {name}");
+                restyle_renderer_controls();
                 update_config_with(|c| c.color_theme = Some(new_theme));
                 sb.set_text(&StatusTab::format_status(default_sample_rate));
             }
@@ -1816,6 +1817,7 @@ impl MainForm {
                 "{} {}",
                 new_renderer.dev_model, new_renderer.controller.dev_name
             ));
+        style_play_button(&mut pbut);
         pbut.set_callback({
             let player_index = self.player_index;
             let newr_c = new_renderer.clone();
@@ -1856,8 +1858,7 @@ impl MainForm {
             sl.set_maximum(100.0);
             sl.set_minimum(0.0);
             sl.set_step(1.0, 1);
-            sl.set_selection_color(Color::XtermGreen);
-            sl.set_color(Color::XtermWhite);
+            style_volume_slider(&mut sl);
             sl.set_value(new_renderer.volume.into());
             sl.set_trigger(enums::CallbackTrigger::Release);
             // slider callback
@@ -1994,6 +1995,7 @@ impl MainForm {
                 new_renderer.model(),
                 new_renderer.remote_addr
             ));
+        style_play_button(&mut pbut);
         pbut.set_callback({
             let player_index = self.player_index;
             let renderer = new_renderer.clone();
@@ -2059,8 +2061,7 @@ impl MainForm {
         sl.set_maximum(100.0);
         sl.set_minimum(0.0);
         sl.set_step(1.0, 1);
-        sl.set_selection_color(Color::XtermGreen);
-        sl.set_color(Color::XtermWhite);
+        style_volume_slider(&mut sl);
         sl.set_value(new_renderer.volume.into());
         sl.set_trigger(enums::CallbackTrigger::Release);
         sl.set_callback({
@@ -2155,6 +2156,43 @@ impl MainForm {
         };
         WidgetScheme::new(scheme).apply();
         STYLES[style_index]
+    }
+}
+
+/// thin frame and theme accent "on" light for a renderer play button
+fn style_play_button(b: &mut LightButton) {
+    b.set_frame(FrameType::ThinUpBox);
+    b.set_selection_color(palette::accent_green());
+}
+
+/// volume slider without its own background box, so only the groove and the
+/// knob show, in the theme accent color
+fn style_volume_slider(s: &mut HorNiceSlider) {
+    s.set_frame(FrameType::FlatBox);
+    s.set_color(Color::Background);
+    s.set_selection_color(palette::accent_green());
+}
+
+/// re-apply the theme-dependent renderer control styling after a live theme
+/// change: the accent color depends on the theme background
+fn restyle_renderer_controls() {
+    // clone the widget handles so the RENDERERS lock isn't held while styling
+    let controls: Vec<(Option<LightButton>, Option<HorNiceSlider>)> = get_renderers()
+        .iter()
+        .map(|r| match r {
+            RendererKind::Upnp(r) => (r.rend_ui.button.clone(), r.rend_ui.slider.clone()),
+            RendererKind::Slim(r) => (r.rend_ui.button.clone(), r.rend_ui.slider.clone()),
+        })
+        .collect();
+    for (button, slider) in controls {
+        if let Some(mut b) = button {
+            style_play_button(&mut b);
+            b.redraw();
+        }
+        if let Some(mut s) = slider {
+            style_volume_slider(&mut s);
+            s.redraw();
+        }
     }
 }
 

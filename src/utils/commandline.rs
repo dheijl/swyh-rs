@@ -12,7 +12,11 @@ use lexopt::{
 };
 use log::LevelFilter;
 
-use crate::{enums::streaming::*, globals::statics::SAMPLE_RATES, utils::traits::SanitizeArg};
+use crate::{
+    enums::streaming::*,
+    globals::statics::{CAPTURE_BUFFER_MS, SAMPLE_RATES},
+    utils::traits::SanitizeArg,
+};
 
 #[derive(Clone, Debug, Default)]
 pub struct Args {
@@ -42,6 +46,7 @@ pub struct Args {
     pub language: Option<String>,
     pub sample_rate: Option<u32>,
     pub use_dither: Option<bool>,
+    pub capture_buffer_ms: Option<u32>,
     pub enable_slimproto: Option<bool>,
 }
 
@@ -74,6 +79,7 @@ Recognized options:
     -L (--language) string : UI language code (e.g. en-US, nl-BE) [en-US]
     -R (--sample_rate) u32 : sample rate (44100/48000/88200/96000/176400/192000/352800/384000) [configured/44100]
     -d (--dither) bool : use TPDF dither for 16-bit output [true]
+    -B (--capture_buffer) u32 : fixed audio capture buffer in ms (0/20/40), 0 = audio backend default; 20 or 40 fixes high CPU usage with PulseAudio in a VM [configured/0]
     -P (--slimproto) bool : enable SlimProto/squeezelite support [config: enable_slimproto, default true]
 "#
         );
@@ -156,7 +162,7 @@ Recognized options:
                         }
                     }
                 }
-                Short('b') | Long("bits_per_sample") => {
+                Short('b') | Long("bits" | "bits_per_sample") => {
                     if let Ok(bps) = argparser.value() {
                         match bps.parse::<u16>() {
                             Ok(n @ (16 | 24)) => self.bits_per_sample = Some(n),
@@ -210,7 +216,7 @@ Recognized options:
                         }
                     }
                 }
-                Short('o') | Long("player") => {
+                Short('o') | Long("player_ip" | "player") => {
                     if let Ok(player) = argparser.value() {
                         let output = player.string().unwrap_or_default();
                         let active_players = output
@@ -311,6 +317,24 @@ Recognized options:
                                 errors.push(format!("Invalid sample rate ({valid}): {n}."));
                             }
                             Err(x) => errors.push(format!("Invalid sample rate: {x}.")),
+                        }
+                    }
+                }
+                Short('B') | Long("capture_buffer") => {
+                    if let Ok(ms) = argparser.value() {
+                        match ms.parse::<u32>() {
+                            Ok(n) if CAPTURE_BUFFER_MS.contains(&n) => {
+                                self.capture_buffer_ms = Some(n)
+                            }
+                            Ok(n) => {
+                                let valid = CAPTURE_BUFFER_MS
+                                    .iter()
+                                    .map(|r| r.to_string())
+                                    .collect::<Vec<_>>()
+                                    .join("/");
+                                errors.push(format!("Invalid capture buffer ms ({valid}): {n}."));
+                            }
+                            Err(x) => errors.push(format!("Invalid capture buffer ms: {x}.")),
                         }
                     }
                 }
@@ -546,6 +570,21 @@ mod tests {
     }
 
     #[test]
+    fn bits_long_names_both_accepted() {
+        // --bits is the documented name, --bits_per_sample the historical one
+        assert_eq!(
+            parse(&["prog", "--bits", "24"]).unwrap().bits_per_sample,
+            Some(24)
+        );
+        assert_eq!(
+            parse(&["prog", "--bits_per_sample", "24"])
+                .unwrap()
+                .bits_per_sample,
+            Some(24)
+        );
+    }
+
+    #[test]
     fn bits_non_numeric_invalid() {
         let errs = parse(&["prog", "-b", "abc"]).unwrap_err();
         assert!(errs.iter().any(|e| e.contains("Invalid bps")));
@@ -633,6 +672,15 @@ mod tests {
         let players = a.active_players.unwrap();
         assert_eq!(players.len(), 2);
         assert_eq!(players[1], "192.168.1.20");
+    }
+
+    #[test]
+    fn player_long_names_both_accepted() {
+        // --player_ip is the documented name, --player the historical one
+        for name in ["--player_ip", "--player"] {
+            let a = parse(&["prog", name, "192.168.1.10"]).unwrap();
+            assert_eq!(a.player_ip.as_deref(), Some("192.168.1.10"), "{name}");
+        }
     }
 
     // --- ip_address ---
@@ -768,6 +816,37 @@ mod tests {
     fn sample_rate_non_numeric() {
         let errs = parse(&["prog", "-R", "fast"]).unwrap_err();
         assert!(errs.iter().any(|e| e.contains("Invalid sample rate")));
+    }
+
+    // --- capture_buffer ---
+
+    #[test]
+    fn capture_buffer_valid() {
+        for &ms in CAPTURE_BUFFER_MS {
+            let s = ms.to_string();
+            let a = parse(&["prog", "-B", &s]).unwrap();
+            assert_eq!(a.capture_buffer_ms, Some(ms), "failed for {ms} ms");
+        }
+        let a = parse(&["prog", "--capture_buffer", "40"]).unwrap();
+        assert_eq!(a.capture_buffer_ms, Some(40));
+    }
+
+    #[test]
+    fn capture_buffer_invalid_value() {
+        let errs = parse(&["prog", "-B", "30"]).unwrap_err();
+        assert!(errs.iter().any(|e| e.contains("Invalid capture buffer ms")));
+    }
+
+    #[test]
+    fn capture_buffer_non_numeric() {
+        let errs = parse(&["prog", "-B", "big"]).unwrap_err();
+        assert!(errs.iter().any(|e| e.contains("Invalid capture buffer ms")));
+    }
+
+    #[test]
+    fn capture_buffer_absent_is_none() {
+        let a = parse(&["prog"]).unwrap();
+        assert_eq!(a.capture_buffer_ms, None);
     }
 
     // --- dither ---

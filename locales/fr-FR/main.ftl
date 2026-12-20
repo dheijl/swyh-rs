@@ -29,6 +29,9 @@ sr-system-default = Défaut système ({ $rate } Hz)
 http-port-label = Port HTTP :
 chk-use-dither = Dither TPDF 16 bits
 chk-inject-silence = Injecter du silence
+capture-buffer-label = Tampon de capture :
+capture-buffer-default = Par défaut
+capture-buffer-tooltip = La valeur par défaut convient à la plupart des systèmes. Utilisez 20 ou 40 ms si swyh-rs consomme beaucoup de CPU avec PulseAudio (par ex. dans une VM sans PipeWire). Redémarrage requis.
 strmsize-label = Streamsize : { $size }
 buffer-label = Tampon initial (msec) :
 latency-reduction-delay-label = Délai de réduction de latence (msec) :
@@ -74,6 +77,8 @@ audio-capturing-from = Capture audio depuis : { $name }
 audio-default-config = Audio par défaut { $cfg }
 audio-capture-format = Format d'échantillon audio = { $fmt }
 err-capture-format-stream = Erreur lors de la capture du flux audio { $fmt } : { $error }
+audio-capture-buffer = Demande d'un tampon de capture fixe de { $ms } ms ({ $frames } trames)
+audio-capture-buffer-fallback = Tampon de capture fixe refusé ({ $error }), utilisation de la valeur par défaut du backend audio
 err-capture-stream = Erreur { $error } lors de la capture du flux d'entrée audio
 audio-capture-receiving = La capture audio reçoit maintenant des échantillons.
 

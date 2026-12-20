@@ -29,6 +29,9 @@ sr-system-default = システムデフォルト（{ $rate } Hz）
 http-port-label = HTTP ポート：
 chk-use-dither = 16ビット TPDFディザー
 chk-inject-silence = 無音を挿入
+capture-buffer-label = キャプチャバッファ：
+capture-buffer-default = デフォルト
+capture-buffer-tooltip = ほとんどのシステムではデフォルトで問題ありません。PulseAudio 使用時（PipeWire のない VM など）に swyh-rs の CPU 使用率が高い場合は 20 または 40 ms を選択してください。再起動が必要です。
 strmsize-label = ストリームサイズ：{ $size }
 buffer-label = 初期バッファ（ミリ秒）：
 latency-reduction-delay-label = レイテンシ短縮の待機時間（ミリ秒）：
@@ -74,6 +77,8 @@ audio-capturing-from = オーディオをキャプチャ中：{ $name }
 audio-default-config = デフォルトオーディオ { $cfg }
 audio-capture-format = オーディオキャプチャサンプルフォーマット = { $fmt }
 err-capture-format-stream = { $fmt } オーディオストリームのキャプチャエラー：{ $error }
+audio-capture-buffer = { $ms } ms（{ $frames } フレーム）の固定キャプチャバッファを要求しています
+audio-capture-buffer-fallback = 固定キャプチャバッファが拒否されました（{ $error }）。オーディオバックエンドのデフォルトを使用します
 err-capture-stream = オーディオ入力ストリームのキャプチャエラー { $error }
 audio-capture-receiving = オーディオキャプチャがサンプルを受信中です。
 

@@ -29,6 +29,9 @@ sr-system-default = Systemstandard ({ $rate } Hz)
 http-port-label = HTTP-Port:
 chk-use-dither = 16-Bit TPDF-Dithering
 chk-inject-silence = Stille einspeisen
+capture-buffer-label = Aufnahmepuffer:
+capture-buffer-default = Standard
+capture-buffer-tooltip = Standard passt für die meisten Systeme. 20 oder 40 ms verwenden, wenn swyh-rs mit PulseAudio viel CPU verbraucht (z. B. in einer VM ohne PipeWire). Neustart erforderlich.
 strmsize-label = StrmGröße: { $size }
 buffer-label = Startpuffer (ms):
 latency-reduction-delay-label = Latenzreduzierungs-Verzögerung (ms):
@@ -74,6 +77,8 @@ audio-capturing-from = Audioaufnahme von: { $name }
 audio-default-config = Standard-Audio { $cfg }
 audio-capture-format = Audio-Aufnahmeformat = { $fmt }
 err-capture-format-stream = Fehler bei der Aufnahme des { $fmt }-Audiostroms: { $error }
+audio-capture-buffer = Fester Aufnahmepuffer von { $ms } ms ({ $frames } Frames) angefordert
+audio-capture-buffer-fallback = Fester Aufnahmepuffer abgelehnt ({ $error }), verwende den Standard des Audio-Backends
 err-capture-stream = Fehler { $error } bei der Aufnahme des Audioeingabestroms
 audio-capture-receiving = Audioaufnahme empfängt jetzt Samples.
 

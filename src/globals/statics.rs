@@ -36,6 +36,9 @@ pub static RUN_RMS_MONITOR: AtomicBool = AtomicBool::new(false);
 /// the list of supported audio sample rates
 pub static SAMPLE_RATES: &[u32] = &[44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000];
 
+/// the selectable capture buffer sizes in ms; 0 = audio backend default
+pub static CAPTURE_BUFFER_MS: &[u32] = &[0, 20, 40];
+
 /// the list of known fltk theme names
 pub static THEMES: &[&str] = &[
     "Shake",

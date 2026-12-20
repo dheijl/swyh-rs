@@ -144,6 +144,11 @@ fn main() -> Result<(), i32> {
     if let Some(rate) = args.sample_rate {
         config.sample_rate = Some(rate);
     }
+    // apply capture buffer from args, overriding config if supplied
+    if let Some(ms) = args.capture_buffer_ms {
+        config.capture_buffer_msec = Some(ms);
+    }
+    let capture_buffer_ms = config.capture_buffer_msec.unwrap_or(0);
 
     let local_addr = resolve_local_addr_cli(args.ip_address.as_deref(), &mut config, &networks);
     let (audio_cfg, wd) = build_wav_data(&audio_output_device, &config);
@@ -162,8 +167,12 @@ fn main() -> Result<(), i32> {
     // capture system audio
     debug!("Try capturing system audio");
     let capture_chan1 = capture_channel.clone();
-    let Some(mut stream) = capture_output_audio(&audio_output_device, &audio_cfg, capture_chan1.0)
-    else {
+    let Some(mut stream) = capture_output_audio(
+        &audio_output_device,
+        &audio_cfg,
+        capture_buffer_ms,
+        capture_chan1.0,
+    ) else {
         ui_log(LogCategory::Error, &fl!("err-capture-audio"));
         return Err(-2);
     };
@@ -460,6 +469,7 @@ fn main() -> Result<(), i32> {
                             if let Some(s) = capture_output_audio(
                                 &audio_output_device,
                                 &audio_cfg,
+                                capture_buffer_ms,
                                 capture_chan2.0,
                             ) {
                                 stream = s;

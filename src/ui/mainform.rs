@@ -14,9 +14,9 @@ use crate::{
     globals::{
         RendererKind,
         statics::{
-            APP_DATE, APP_URL, APP_VERSION, COPYRIGHT, NSTYLES, NTHEMES, RUN_RMS_MONITOR,
-            SAMPLE_RATES, STYLES, THEMES, get_config, get_renderers, get_renderers_mut,
-            update_config_with,
+            APP_DATE, APP_URL, APP_VERSION, CAPTURE_BUFFER_MS, COPYRIGHT, NSTYLES, NTHEMES,
+            RUN_RMS_MONITOR, SAMPLE_RATES, STYLES, THEMES, get_config, get_renderers,
+            get_renderers_mut, update_config_with,
         },
     },
     rendercontrol::{Renderer, StreamInfo, WavData},
@@ -475,6 +475,47 @@ impl AudioTab {
         sr_choice
     }
 
+    /// Capture buffer choice — index 0 is "Default" (audio backend decides), indices 1+ are
+    /// fixed buffers in ms (workaround for PulseAudio-in-a-VM capture thread CPU usage).
+    fn build_capture_buffer_choice(ctx: &TabCtx) -> Choice {
+        let default_sample_rate = ctx.default_sample_rate;
+
+        let configured_ms = ctx.config.capture_buffer_msec.unwrap_or(0);
+        let initial_idx = CAPTURE_BUFFER_MS
+            .iter()
+            .position(|&ms| ms == configured_ms)
+            .unwrap_or(0) as i32;
+        let mut cb_choice = Choice::new(0, 0, 0, ROW_H, "");
+        for &ms in CAPTURE_BUFFER_MS {
+            if ms == 0 {
+                cb_choice.add_choice(&fl!("capture-buffer-default"));
+            } else {
+                cb_choice.add_choice(&format!("{ms} ms"));
+            }
+        }
+        cb_choice.set_value(initial_idx);
+        cb_choice.set_tooltip(&fl!("capture-buffer-tooltip"));
+        cb_choice.set_callback({
+            let config_changed = ctx.config_changed.clone();
+            let mut sb = ctx.status_buf.clone();
+            move |c| {
+                let Some(&new_ms) = usize::try_from(c.value())
+                    .ok()
+                    .and_then(|i| CAPTURE_BUFFER_MS.get(i))
+                else {
+                    return;
+                };
+                if get_config().capture_buffer_msec == Some(new_ms) {
+                    return;
+                }
+                update_config_with(|c| c.capture_buffer_msec = Some(new_ms));
+                sb.set_text(&StatusTab::format_status(default_sample_rate));
+                config_changed.set(true);
+            }
+        });
+        cb_choice
+    }
+
     /// "Inject silence" checkbox.
     fn build_inject_silence_checkbox(ctx: &TabCtx) -> CheckButton {
         let config = ctx.config;
@@ -652,6 +693,14 @@ impl AudioTab {
         flx_inj.end();
         flx_inj.add(&inj_silence);
         flx_inj.add(&use_dither);
+        // capture buffer choice (restart required)
+        let cb_choice = Self::build_capture_buffer_choice(ctx);
+        let lbl_cb = Frame::default()
+            .with_label(&fl!("capture-buffer-label"))
+            .with_align(Align::Right | Align::Inside);
+        flx_inj.add(&lbl_cb);
+        flx_inj.add(&cb_choice);
+        flx_inj.fixed(&cb_choice, 110);
         audio_col.add(&flx_inj);
         audio_col.fixed(&flx_inj, ROW_H);
 
@@ -1352,6 +1401,14 @@ impl StatusTab {
                 s,
                 "  TPDF dither {}",
                 bool_icon(config.use_dither.unwrap_or(true))
+            );
+        }
+        let capture_buffer_ms = config.capture_buffer_msec.unwrap_or(0);
+        if capture_buffer_ms > 0 {
+            let _ = write!(
+                s,
+                "  {} {capture_buffer_ms} ms",
+                fl!("capture-buffer-label")
             );
         }
         s.push('\n');

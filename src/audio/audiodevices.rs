@@ -12,7 +12,8 @@ use crate::{
     utils::ui_logger::{LogCategory, ui_log},
 };
 use cpal::{
-    Error, ErrorKind, InputCallbackInfo, Sample, SampleFormat, SizedSample, SupportedStreamConfig,
+    BufferSize, Error, ErrorKind, InputCallbackInfo, Sample, SampleFormat, SizedSample,
+    SupportedBufferSize, SupportedStreamConfig,
     traits::{DeviceTrait, HostTrait},
 };
 use crossbeam_channel::{Receiver, Sender};
@@ -280,11 +281,37 @@ pub fn get_default_audio_output_device() -> Option<Device> {
         .and_then(|device| DeviceKind::Output(device).try_into().ok())
 }
 
+/// Translates the configured capture buffer (`buffer_ms`, 0 = backend default) into the
+/// CPAL `BufferSize` to request, clamped to the range the device reports (if any).
+///
+/// A fixed buffer works around the ALSA PulseAudio plugin (e.g. PulseAudio in a QEMU/KVM
+/// VM without PipeWire) waking CPAL's capture thread far too often with CPAL's default buffer.
+#[must_use]
+pub fn capture_buffer_size(
+    buffer_ms: u32,
+    supported: &SupportedBufferSize,
+    sample_rate: u32,
+) -> BufferSize {
+    if buffer_ms == 0 {
+        return BufferSize::Default;
+    }
+    let frames = (sample_rate.saturating_mul(buffer_ms) / 1000).max(1);
+    match *supported {
+        SupportedBufferSize::Range { min, max } if min <= max => {
+            BufferSize::Fixed(frames.clamp(min, max))
+        }
+        _ => BufferSize::Fixed(frames),
+    }
+}
+
 /// Captures audio from an *output* device by opening it as a loopback input stream.
 /// The stream callback converts samples to f32 and fans them out to all registered HTTP clients.
+/// `capture_buffer_ms` > 0 requests a fixed capture buffer (see [`capture_buffer_size`]);
+/// if the device rejects it, capture falls back to the backend default buffer.
 pub fn capture_output_audio(
     device_wrap: &Device,
     audio_cfg: &SupportedStreamConfig,
+    capture_buffer_ms: u32,
     capture_sender: Sender<AudioSamples>,
 ) -> Option<cpal::Stream> {
     let device = device_wrap.as_ref();
@@ -299,8 +326,6 @@ pub fn capture_output_audio(
         LogCategory::Info,
         &fl!("audio-default-config", "cfg" = format!("{audio_cfg:?}")),
     );
-    let f32_samples: Vec<f32> = Vec::with_capacity(16384);
-    let mut stereo_samples: Vec<f32> = Vec::with_capacity(16384);
     let channels = audio_cfg.channels();
     if channels != 2 {
         // The streaming pipeline is stereo-only, so non-stereo input is downmixed here.
@@ -309,65 +334,125 @@ pub fn capture_output_audio(
             &fl!("audio-downmix", "channels" = channels.to_string()),
         );
     }
-    match audio_cfg.sample_format() {
-        cpal::SampleFormat::F32 => {
-            let result = device.build_input_stream(
-                audio_cfg.config(),
+    let mut stream_cfg = audio_cfg.config();
+    stream_cfg.buffer_size = capture_buffer_size(
+        capture_buffer_ms,
+        audio_cfg.buffer_size(),
+        audio_cfg.sample_rate(),
+    );
+    if let BufferSize::Fixed(frames) = stream_cfg.buffer_size {
+        ui_log(
+            LogCategory::Info,
+            &fl!(
+                "audio-capture-buffer",
+                "ms" = capture_buffer_ms,
+                "frames" = frames
+            ),
+        );
+    }
+    let sample_format = audio_cfg.sample_format();
+    let (fmt, mut result) = build_capture_stream(
+        device,
+        stream_cfg,
+        sample_format,
+        channels,
+        capture_sender.clone(),
+    )?;
+    if let Err(e) = &result
+        && stream_cfg.buffer_size != BufferSize::Default
+    {
+        ui_log(
+            LogCategory::Warning,
+            &fl!("audio-capture-buffer-fallback", "error" = e.to_string()),
+        );
+        stream_cfg.buffer_size = BufferSize::Default;
+        (_, result) =
+            build_capture_stream(device, stream_cfg, sample_format, channels, capture_sender)?;
+    }
+    log_stream_result(result, fmt)
+}
+
+/// Builds the input stream for `sample_format`, returning the format label for logging
+/// together with the build result, or `None` for sample formats swyh-rs can't capture.
+fn build_capture_stream(
+    device: &cpal::Device,
+    stream_cfg: cpal::StreamConfig,
+    sample_format: SampleFormat,
+    channels: u16,
+    capture_sender: Sender<AudioSamples>,
+) -> Option<(&'static str, Result<cpal::Stream, Error>)> {
+    let f32_samples: Vec<f32> = Vec::with_capacity(16384);
+    let mut stereo_samples: Vec<f32> = Vec::with_capacity(16384);
+    let built = match sample_format {
+        SampleFormat::F32 => (
+            "F32",
+            device.build_input_stream(
+                stream_cfg,
                 move |data, info: &InputCallbackInfo| {
                     wave_reader_f32(data, channels, &mut stereo_samples, &capture_sender, info)
                 },
                 capture_err_fn,
                 None,
-            );
-            log_stream_result(result, "F32")
-        }
-        cpal::SampleFormat::I16 => build_typed_input_stream::<i16>(
-            device,
-            audio_cfg.config(),
-            channels,
-            f32_samples,
-            stereo_samples,
-            capture_sender,
+            ),
+        ),
+        SampleFormat::I16 => (
             "I16",
+            build_typed_input_stream::<i16>(
+                device,
+                stream_cfg,
+                channels,
+                f32_samples,
+                stereo_samples,
+                capture_sender,
+            ),
         ),
-        cpal::SampleFormat::U16 => build_typed_input_stream::<u16>(
-            device,
-            audio_cfg.config(),
-            channels,
-            f32_samples,
-            stereo_samples,
-            capture_sender,
+        SampleFormat::U16 => (
             "U16",
+            build_typed_input_stream::<u16>(
+                device,
+                stream_cfg,
+                channels,
+                f32_samples,
+                stereo_samples,
+                capture_sender,
+            ),
         ),
-        cpal::SampleFormat::I24 => build_typed_input_stream::<cpal::I24>(
-            device,
-            audio_cfg.config(),
-            channels,
-            f32_samples,
-            stereo_samples,
-            capture_sender,
+        SampleFormat::I24 => (
             "I24",
+            build_typed_input_stream::<cpal::I24>(
+                device,
+                stream_cfg,
+                channels,
+                f32_samples,
+                stereo_samples,
+                capture_sender,
+            ),
         ),
-        cpal::SampleFormat::U24 => build_typed_input_stream::<cpal::U24>(
-            device,
-            audio_cfg.config(),
-            channels,
-            f32_samples,
-            stereo_samples,
-            capture_sender,
+        SampleFormat::U24 => (
             "U24",
+            build_typed_input_stream::<cpal::U24>(
+                device,
+                stream_cfg,
+                channels,
+                f32_samples,
+                stereo_samples,
+                capture_sender,
+            ),
         ),
-        cpal::SampleFormat::I32 => build_typed_input_stream::<i32>(
-            device,
-            audio_cfg.config(),
-            channels,
-            f32_samples,
-            stereo_samples,
-            capture_sender,
+        SampleFormat::I32 => (
             "I32",
+            build_typed_input_stream::<i32>(
+                device,
+                stream_cfg,
+                channels,
+                f32_samples,
+                stereo_samples,
+                capture_sender,
+            ),
         ),
-        _ => None,
-    }
+        _ => return None,
+    };
+    Some(built)
 }
 
 /// Logs the outcome of a `build_input_stream` call under the given format label
@@ -401,12 +486,11 @@ fn build_typed_input_stream<T>(
     mut f32_samples: Vec<f32>,
     mut stereo_samples: Vec<f32>,
     capture_sender: Sender<AudioSamples>,
-    fmt: &str,
-) -> Option<cpal::Stream>
+) -> Result<cpal::Stream, Error>
 where
     T: SizedSample + ToSample<f32>,
 {
-    let result = device.build_input_stream(
+    device.build_input_stream(
         config,
         move |data: &[T], info: &InputCallbackInfo| {
             wave_reader::<T>(
@@ -420,8 +504,7 @@ where
         },
         capture_err_fn,
         None,
-    );
-    log_stream_result(result, fmt)
+    )
 }
 
 /// `capture_err_fn` - called when it's impossible to start/continue streaming
@@ -523,5 +606,79 @@ fn wave_reader_f32(
     } else {
         downmix_to_stereo(samples, channels, stereo_samples);
         distribute_samples(stereo_samples, capture_sender);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RANGE: SupportedBufferSize = SupportedBufferSize::Range { min: 64, max: 4096 };
+
+    #[test]
+    fn zero_ms_keeps_backend_default() {
+        assert_eq!(capture_buffer_size(0, &RANGE, 48000), BufferSize::Default);
+        assert_eq!(
+            capture_buffer_size(0, &SupportedBufferSize::Unknown, 48000),
+            BufferSize::Default
+        );
+    }
+
+    #[test]
+    fn ms_converted_to_frames_per_sample_rate() {
+        assert_eq!(
+            capture_buffer_size(20, &RANGE, 48000),
+            BufferSize::Fixed(960)
+        );
+        assert_eq!(
+            capture_buffer_size(20, &RANGE, 44100),
+            BufferSize::Fixed(882)
+        );
+        assert_eq!(
+            capture_buffer_size(40, &RANGE, 48000),
+            BufferSize::Fixed(1920)
+        );
+        assert_eq!(
+            capture_buffer_size(40, &RANGE, 96000),
+            BufferSize::Fixed(3840)
+        );
+    }
+
+    #[test]
+    fn clamped_to_device_range() {
+        // 40 ms at 192 kHz = 7680 frames > max
+        assert_eq!(
+            capture_buffer_size(40, &RANGE, 192000),
+            BufferSize::Fixed(4096)
+        );
+        let big_min = SupportedBufferSize::Range {
+            min: 2048,
+            max: 8192,
+        };
+        assert_eq!(
+            capture_buffer_size(20, &big_min, 48000),
+            BufferSize::Fixed(2048)
+        );
+    }
+
+    #[test]
+    fn unknown_or_inverted_range_uses_unclamped_frames() {
+        assert_eq!(
+            capture_buffer_size(20, &SupportedBufferSize::Unknown, 48000),
+            BufferSize::Fixed(960)
+        );
+        let inverted = SupportedBufferSize::Range { min: 4096, max: 64 };
+        assert_eq!(
+            capture_buffer_size(20, &inverted, 48000),
+            BufferSize::Fixed(960)
+        );
+    }
+
+    #[test]
+    fn huge_values_saturate_instead_of_overflowing() {
+        assert_eq!(
+            capture_buffer_size(u32::MAX, &SupportedBufferSize::Unknown, 384000),
+            BufferSize::Fixed(u32::MAX / 1000)
+        );
     }
 }

@@ -3,7 +3,9 @@
 
 use crate::{
     enums::streaming::{StreamSize, StreamingFormat},
-    globals::statics::{DEFAULT_COLOR_THEME, DEFAULT_WIDGET_SCHEME, SERVER_PORT, STYLES, THEMES},
+    globals::statics::{
+        CAPTURE_BUFFER_MS, DEFAULT_COLOR_THEME, DEFAULT_WIDGET_SCHEME, SERVER_PORT, STYLES, THEMES,
+    },
     utils::i18n::available_languages,
 };
 use anyhow::{Context, Result};
@@ -179,6 +181,9 @@ pub struct Configuration {
     pub sample_rate: Option<u32>,
     #[serde(alias = "UseDither", default = "CfgDefaults::use_dither")]
     pub use_dither: Option<bool>,
+    /// fixed capture buffer in ms (one of `CAPTURE_BUFFER_MS`), 0 = audio backend default
+    #[serde(alias = "CaptureBufferMSec", default)]
+    pub capture_buffer_msec: Option<u32>,
 }
 
 impl Default for Configuration {
@@ -226,6 +231,7 @@ impl Configuration {
             language: Some(detect_default_language()),
             sample_rate: None,
             use_dither: Some(true),
+            capture_buffer_msec: Some(0),
         }
     }
 
@@ -319,6 +325,14 @@ impl Configuration {
         }
         if config.configuration.sound_source_index.is_none() {
             config.configuration.sound_source_index = Some(0);
+            force_update = true;
+        }
+        if !config
+            .configuration
+            .capture_buffer_msec
+            .is_some_and(|ms| CAPTURE_BUFFER_MS.contains(&ms))
+        {
+            config.configuration.capture_buffer_msec = Some(0);
             force_update = true;
         }
         if !config.configuration.read_only {
@@ -570,6 +584,29 @@ mod tests {
         let f = temp_toml("[configuration]\nwidget_scheme = 0\n");
         let cfg = Configuration::read_config_from(f.path()).unwrap();
         assert_eq!(cfg.widget_scheme, Some(0));
+    }
+
+    #[test]
+    fn missing_capture_buffer_defaults_to_zero() {
+        let f = temp_toml("[configuration]\n");
+        let cfg = Configuration::read_config_from(f.path()).unwrap();
+        assert_eq!(cfg.capture_buffer_msec, Some(0));
+    }
+
+    #[test]
+    fn valid_capture_buffer_preserved() {
+        for &ms in CAPTURE_BUFFER_MS {
+            let f = temp_toml(&format!("[configuration]\ncapture_buffer_msec = {ms}\n"));
+            let cfg = Configuration::read_config_from(f.path()).unwrap();
+            assert_eq!(cfg.capture_buffer_msec, Some(ms), "ms={ms}");
+        }
+    }
+
+    #[test]
+    fn invalid_capture_buffer_reset_to_zero() {
+        let f = temp_toml("[configuration]\ncapture_buffer_msec = 33\n");
+        let cfg = Configuration::read_config_from(f.path()).unwrap();
+        assert_eq!(cfg.capture_buffer_msec, Some(0));
     }
 
     #[test]

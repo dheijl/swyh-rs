@@ -29,6 +29,9 @@ sr-system-default = Systeemstandaard ({ $rate } Hz)
 http-port-label = HTTP Poort:
 chk-use-dither = 16-bit TPDF dither
 chk-inject-silence = Injecteer stilte
+capture-buffer-label = Opnamebuffer:
+capture-buffer-default = Standaard
+capture-buffer-tooltip = Standaard is geschikt voor de meeste systemen. Gebruik 20 of 40 ms als swyh-rs veel CPU gebruikt met PulseAudio (bv. in een VM zonder PipeWire). Herstart vereist.
 strmsize-label = Streamsize: { $size }
 buffer-label = Startbuffer (msec):
 latency-reduction-delay-label = Vertraging latentievermindering (msec):
@@ -75,6 +78,8 @@ audio-capturing-from = Audio afvangen van: { $name }
 audio-default-config = Standaard audio { $cfg }
 audio-capture-format = Audio sample formaat = { $fmt }
 err-capture-format-stream = Fout bij afvangen van { $fmt } audio stream: { $error }
+audio-capture-buffer = Vaste opnamebuffer van { $ms } ms ({ $frames } frames) aangevraagd
+audio-capture-buffer-fallback = Vaste opnamebuffer geweigerd ({ $error }), de standaard van de audio-backend wordt gebruikt
 err-capture-stream = Fout { $error } bij afvangen van audio input stream
 audio-capture-receiving = Audio afvangen ontvangt nu samples.
 

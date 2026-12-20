@@ -124,6 +124,7 @@ fn main() {
     let networks = get_interfaces();
     let local_addr = resolve_local_addr(&config, &networks);
     let (audio_cfg, wd) = build_wav_data(audio_output_device.as_ref(), &config);
+    let capture_buffer_ms = config.capture_buffer_msec.unwrap_or(0);
 
     // we now have enough information to create the GUI with meaningful data
     let (ssdp_kick_tx, ssdp_kick_rx) = crossbeam_channel::unbounded::<()>();
@@ -153,7 +154,7 @@ fn main() {
     let mut stream: Option<cpal::Stream> = None;
     if let Some(ref dev) = audio_output_device {
         let capture_chan1 = capture_channel.clone();
-        match capture_output_audio(dev, &audio_cfg, capture_chan1.0) {
+        match capture_output_audio(dev, &audio_cfg, capture_buffer_ms, capture_chan1.0) {
             Some(s) => {
                 stream = Some(s);
             }
@@ -338,8 +339,12 @@ fn main() {
                         }
                         if found_audio_device && let Some(ref dev) = audio_output_device {
                             let capture_chan3 = capture_channel.clone();
-                            if let Some(s) = capture_output_audio(dev, &audio_cfg, capture_chan3.0)
-                            {
+                            if let Some(s) = capture_output_audio(
+                                dev,
+                                &audio_cfg,
+                                capture_buffer_ms,
+                                capture_chan3.0,
+                            ) {
                                 stream = Some(s);
                                 info!("Audio capture resumed.");
                                 break;

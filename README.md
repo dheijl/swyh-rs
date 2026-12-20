@@ -155,6 +155,7 @@ If it doesn't work for you, please open a new issue and include all the debug lo
 - CPAL 0.18 (used since 1.20.3-RCx) is more thorough when enumerating audio device configurations, which causes a noticeable increase in startup time on Linux. Debug builds are significantly slower than release builds in this regard. This has been fixed in the current CPAL master (June 3, 2026).
 - streaming to Linn devices may now work: basic HTTP Range header support was added in 1.20.3-RC4 to handle Linn's partial-content requests (see issue #45). This has not been tested with real hardware.
 - if for some reason your config file gets corrupted/invalid it will be replaced with a default configuration at startup instead of panic-ing when deserializing.
+- high CPU usage with PulseAudio in a QEMU/KVM VM without PipeWire: see [High CPU usage with PulseAudio in a VM](#high-cpu-usage-with-pulseaudio-in-a-vm) below.
 - when using WAV/RF64/LPCM with an MPD/FFMPEG based player like MoOde, you get a 5 second delay caused by FFMPEG analyzing the input stream. You can reduce this by specifying acceptable limits for analyzing audio in the MPD config like shown below, or you can use FLAC instead (recommended).
 
 ```text
@@ -165,6 +166,16 @@ analyzeduration "5000"
 probesize "1024"
 }
 ```
+
+#### High CPU usage with PulseAudio in a VM
+
+On Linux systems that capture audio through PulseAudio without PipeWire (for example Ubuntu 20.04), swyh-rs can use far more CPU than expected when running in a QEMU/KVM virtual machine with an emulated sound card (e.g. `ich9`). The audio capture thread `cpal_alsa_in` is then constantly busy: `top -H -p $(pidof swyh-rs)` shows it at 50-100% of a core even when the rest of swyh-rs is idle.
+
+The cause is the ALSA PulseAudio plugin waking up the audio capture thread long before a full buffer of audio is available. With the default (small) capture buffer this happens thousands of times per second. Changing the PulseAudio scheduling (`tsched=0`) does not help.
+
+The workaround (since 1.21.3) is a larger fixed capture buffer: select **Capture buffer** _20 ms_ (or _40 ms_) in the Audio tab, or use `-B 20` with the CLI, and restart swyh-rs. In a test VM this lowered the CPU usage of swyh-rs from about 20% to 3%. The capture buffer adds 2 x the selected value to the latency, which is small compared to the buffering in most renderers. If the audio device rejects the fixed buffer, swyh-rs logs a warning and falls back to the default.
+
+Recent Linux distributions using PipeWire, Windows and macOS are not affected, so leave the setting at _Default_ there.
 
 ### Artwork Credits
 
@@ -237,6 +248,7 @@ and restart Pipewire.
 - **Latency reduction delay** (ms) and **Latency reduction** (ms): most renderers buffer a noticeable amount of audio internally before they actually start playing, so dropping audio right when the connection opens does nothing useful — it only delays that start further. Instead, swyh-rs waits **Latency reduction delay** ms after a renderer connects (long enough for the renderer's own buffer to fill and playback to actually start), then discards **Latency reduction** ms worth of audio to shrink the renderer's playback lag by roughly that amount. Audio is dropped and forwarded in alternating chunks (rather than all at once) so the stream never goes silent for long enough to trip the unrelated silence-fallback mechanism; as a result the drop is spread over roughly twice the configured duration instead of being one single skip. Both default to 0 (disabled).
 - **TPDF dither**: apply TPDF dither when converting to 16-bit audio. Only active when 24-bit is not selected; the checkbox is grayed out when 24-bit is enabled. Dithering improves perceived audio quality at 16-bit but adds a small CPU overhead; disable it if you need the lowest possible CPU usage.
 - **Inject Silence**: continuously mix silence into the input stream as an alternative to the automatic periodic-silence mechanism, preventing some renderers from disconnecting during playback pauses. Works with FLAC since version 1.12.0. On Linux silence may be injected automatically so no need to check this in that case.
+- **Capture buffer** (since 1.21.3): _Default_ (recommended) lets the audio backend choose the capture buffer size. Select _20 ms_ or _40 ms_ only if swyh-rs uses a lot of CPU when capturing through PulseAudio without PipeWire, for example on an older Linux distribution (such as Ubuntu 20.04) running in a QEMU/KVM virtual machine. See [High CPU usage with PulseAudio in a VM](#high-cpu-usage-with-pulseaudio-in-a-vm). Requires a restart.
 
 #### Network tab
 
@@ -305,6 +317,7 @@ Recognized options:
     -L (--language) string : UI language code (e.g. en-US, nl-BE) [en-US]
     -R (--sample_rate) u32 : sample rate (44100/48000/88200/96000/176400/192000/352800/384000) [configured/44100]
     -d (--dither) bool : use TPDF dither for 16-bit output [true]
+    -B (--capture_buffer) u32 : fixed audio capture buffer in ms (0/20/40), 0 = audio backend default; 20 or 40 fixes high CPU usage with PulseAudio in a VM [configured/0]
     -P (--slimproto) bool : enable SlimProto/squeezelite support [config: enable_slimproto, default true]
 ```
 

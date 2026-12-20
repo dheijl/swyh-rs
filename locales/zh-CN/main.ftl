@@ -29,6 +29,9 @@ sr-system-default = 系统默认（{ $rate } Hz）
 http-port-label = HTTP 端口：
 chk-use-dither = 16位 TPDF 抖动
 chk-inject-silence = 注入静音
+capture-buffer-label = 捕获缓冲区：
+capture-buffer-default = 默认
+capture-buffer-tooltip = 默认值适用于大多数系统。如果 swyh-rs 在 PulseAudio 下 CPU 占用很高（例如在没有 PipeWire 的虚拟机中），请选择 20 或 40 ms。需要重启。
 strmsize-label = 流大小：{ $size }
 buffer-label = 初始缓冲区（毫秒）：
 latency-reduction-delay-label = 延迟缩减等待时间（毫秒）：
@@ -74,6 +77,8 @@ audio-capturing-from = 正在从以下设备捕获音频：{ $name }
 audio-default-config = 默认音频 { $cfg }
 audio-capture-format = 音频捕获采样格式 = { $fmt }
 err-capture-format-stream = 捕获 { $fmt } 音频流时出错：{ $error }
+audio-capture-buffer = 请求 { $ms } ms（{ $frames } 帧）的固定捕获缓冲区
+audio-capture-buffer-fallback = 固定捕获缓冲区被拒绝（{ $error }），使用音频后端默认值
 err-capture-stream = 捕获音频输入流时出错 { $error }
 audio-capture-receiving = 音频捕获现在正在接收采样。
 

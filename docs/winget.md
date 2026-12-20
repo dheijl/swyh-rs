@@ -107,3 +107,14 @@ winget search swyh-rs
 ```
 
 Users can then upgrade with `winget upgrade dheijl.swyh-rs`.
+
+## After the PR is merged
+
+- **Delete the PR branch.** Use the "Delete branch" button on the merged PR,
+  or remove it from your fork's branches page. The manifest now lives
+  upstream, so this has no effect on the published package. Every update
+  creates a new branch, so old branches are never reused.
+- **Keep the fork** of `microsoft/winget-pkgs`. `wingetcreate` submits future
+  updates through it.
+- **Optional:** before the next submission, sync your fork's `master` with
+  upstream ("Sync fork" on GitHub) so you start from a current base.

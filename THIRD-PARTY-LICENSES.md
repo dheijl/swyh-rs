@@ -93,7 +93,7 @@ Used by:
 - jni-sys-macros 0.4.1 (<https://github.com/jni-rs/jni-sys>)
 - js-sys 0.3.107 (<https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/js-sys>)
 - lexopt 0.3.2 (<https://github.com/blyxxyz/lexopt>)
-- libc 0.2.191 (<https://github.com/rust-lang/libc>)
+- libc 0.2.192 (<https://github.com/rust-lang/libc>)
 - libmimalloc-sys 0.1.49 (<https://github.com/purpleprotocol/mimalloc_rust/tree/master/libmimalloc-sys>)
 - libredox 0.1.25 (<https://gitlab.redox-os.org/redox-os/libredox.git>)
 - linux-raw-sys 0.12.1 (<https://github.com/sunfishcode/linux-raw-sys>)

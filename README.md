@@ -32,9 +32,9 @@ A "Stream-What-You-Hear" implementation written in Rust, MIT licensed.
 
 ## Current Release
 
-The current release is **[1.21.1](https://github.com/dheijl/swyh-rs/releases/tag/1.21.1)**, refer to the [Changelog](CHANGELOG.md) for more details.
+The current release is **[1.21.2](https://github.com/dheijl/swyh-rs/releases/tag/1.21.2)**, refer to the [Changelog](CHANGELOG.md) for more details.
 
-You can find x86/64  Windows setup and binaries and Linux (Ubuntu/Debian) appimages in [Releases](https://github.com/dheijl/swyh-rs/releases).
+You can find x86/64 Windows setup and binaries and Linux (Ubuntu/Debian) appimages in [Releases](https://github.com/dheijl/swyh-rs/releases).
 
 You can find [Arm binaries here](https://github.com/jamieduk/SWYH-ARM-64Bit-Linux/releases). They are provided by Jamie Duk (@Jay), I have not tested them. He also provides his [build recipe](https://github.com/jamieduk/SWYH-ARM-64Bit-Linux).
 
@@ -73,7 +73,7 @@ swyh-rs has been tested with
   - Depending on your network a Sonos may stutter when using WAV, if you are affected you should use FLAC if your device supports it. See issues #84 and #75. Software version "15.9 (Build 75146030)" on the Play:1 is known to support FLAC without stuttering (thanks @beWAYNE !). See also [this wiki entry](https://github.com/dheijl/swyh-rs/wiki#5-Sonos-stuttering) for Sonos stuttering.
   - **Important**: if you are streaming to a stereo pair, you should only stream to the **master** of the pair, and never to both, as this can/will break the stereo pair (see issue #141)!
   - If you use the WAV format, streaming will stop after 2 GB worth of samples, if this bothers you just enable "autoresume" in the App tab.
-- If you want to pause music without losing the connection you can enable the  **Inject Silence** option. The InjectSilence flag is automatically added to the config file when you first start version 1.4.5 and defaults to _false_. Contributed by @genekellyjr, see issue #71, and @DanteDT. Since 1.12.0 Inject Silence should work with FLAC too. If you don't enable Inject Silence for FLAC, swyh-rs will automatically periodically inject some faint white noise in the absence of sound so that you hopefully don't loose the connection.
+- If you want to pause music without losing the connection you can enable the **Inject Silence** option. The InjectSilence flag is automatically added to the config file when you first start version 1.4.5 and defaults to _false_. Contributed by @genekellyjr, see issue #71, and @DanteDT. Since 1.12.0 Inject Silence should work with FLAC too. If you don't enable Inject Silence for FLAC, swyh-rs will automatically periodically inject some faint white noise in the absence of sound so that you hopefully don't loose the connection.
   - injecting silence will eat a neglegible amount of cpu cycles.
   - it seems that stuttering can occur with Sonos gear, especially with WiFi connections. You can try to set an initial buffering value to prevent this. According to @konyong installing ccproxy can also help, refer to issue #130 for more details.
 - Kef Wireless LS50 II (thanks @Turbomortel via Twitter)
@@ -145,12 +145,12 @@ If it doesn't work for you, please open a new issue and include all the debug lo
 
 - On a freshly installed Windows system you may get an error "**VCRUNTIME140.dll was not found**". Rust Windows binaries built with the MSVC toolchain need the Visual Studio 2015..2019 runtime. Because so much software relies on it, is almost always already present, but if not you can get the Visual C++ 2015..2019 runtime installer from [https://aka.ms/vs/16/release/vc_redist.x64.exe](https://aka.ms/vs/16/release/vc_redist.x64.exe). The current Windows installer will automatically do this if necessary.
 - On linux you may have to enable **audio monitoring** with pavucontrol to make audio capture work
-- make sure that your firewall or anti-virus do not block the default incoming HTTP port 5901 for streaming requests (or the port number you configured in the UI if not the default), and that outgoing UDP traffic is allowed for SSDP  
+- make sure that your firewall or anti-virus do not block the default incoming HTTP port 5901 for streaming requests (or the port number you configured in the UI if not the default), and that outgoing UDP traffic is allowed for SSDP
 - if you use SlimProto (squeezelite) support, make sure TCP and UDP port 3483 are allowed through your firewall, or squeezelite clients will not be discovered/controlled
 - resizing a window in fltk 1.4 is not ideal, but thanks to @MoAlyousef it is now usable in swyh-rs. But if you resize vertically to a very small window you risk losing the horizontal scrollbar in the textbox at the bottom.
 - simultaneous streaming to multiple renderers is only limited by the number of renderer buttons that can be shown in the available space in the window.
 - Kaspersky Antivirus can prevent audio capture, so you may have to add an exception for swyh-rs (thanks @JWolvers).
-- streaming to Logitech Media Server does not work ([issue # 40]( https://github.com/dheijl/swyh-rs/issues/40))
+- streaming to Logitech Media Server does not work ([issue # 40](https://github.com/dheijl/swyh-rs/issues/40))
 - Since 1.20.4 the published x86-64 binaries require **SSSE3** support (any x86-64 CPU made in roughly the last 20 years has this). If you run on very old hardware you will need to recompile without the `target-cpu=native` / SSSE3 flags in `.cargo/config.toml`.
 - CPAL 0.18 (used since 1.20.3-RCx) is more thorough when enumerating audio device configurations, which causes a noticeable increase in startup time on Linux. Debug builds are significantly slower than release builds in this regard. This has been fixed in the current CPAL master (June 3, 2026).
 - streaming to Linn devices may now work: basic HTTP Range header support was added in 1.20.3-RC4 to handle Linn's partial-content requests (see issue #45). This has not been tested with real hardware.
@@ -214,7 +214,7 @@ The **configuration UI** is organised into four tabs:
   On Windows, verify in the **Sound Mixer** that the chosen device is actually playing audio. On Linux, use [pavucontrol](https://freedesktop.org/software/pulseaudio/pavucontrol/) to enable the audio monitor for the capture device.
   Multi-channel sources (surround sound, etc.) are automatically downmixed to stereo; mono sources are upmixed to stereo.
 - **Sample rate**: select the sample rate to use for capture. On Windows the system default is correct. On Linux, CPAL 0.18 defaults to 48000 Hz on ALSA because ALSA does not expose the system default — verify the right value with `pactl info` and match it to your PipeWire/PulseAudio/ALSA configuration to avoid resampling.
-If you're on a `PipeWire` system (very likely) you can configure Pipewire with your preferred sample rate and to let it follow the sample rate of the audio currently playing instead of always resampling to 48 kHz: create a file `~/.config/pipewire/pipewire.conf.d/10-rate.conf` with the folowing content:
+  If you're on a `PipeWire` system (very likely) you can configure Pipewire with your preferred sample rate and to let it follow the sample rate of the audio currently playing instead of always resampling to 48 kHz: create a file `~/.config/pipewire/pipewire.conf.d/10-rate.conf` with the folowing content:
 
 ```text
 context.properties = {
@@ -294,7 +294,7 @@ Recognized options:
     -i (--ssdp_interval) i32 : ssdp_interval_mins [10]
     -b (--bits) u16 : bits_per_sample (16/24) [16]
     -f (--format) string : streaming_format (lpcm/flac/wav/rf64) [LPCM]
-       optionally followed by a plus sign and a streamsize [LPCM+U64maxNotChunked] 
+       optionally followed by a plus sign and a streamsize [LPCM+U64maxNotChunked]
     -o (--player_ip) string : (comma-separated) player ip address(es) [last used player]
     -e (--ip_address) string : ip address of the network interface [last used]
     -S (--inject_silence) bool : inject silence into stream (bool) [false]
@@ -327,7 +327,7 @@ You can also specify a sounde source **name** instead of an index, or a unique s
 For the player(s) **-o** you can also use the name(s) or a sub-string unique to the player name(s) instead of the IP address(es).
 
 Streaming is started automatically, and you can stop and restart streaming with the remote of your player as long as the app is running.
-The only way to stop the cli app is by killing it,  with "CONTROL C" or task manager or any other way you use to kill processes.
+The only way to stop the cli app is by killing it, with "CONTROL C" or task manager or any other way you use to kill processes.
 You can run as many instances simultaneously as you like as long as you start each one with its own configuration id value (-c option).
 I suppose you could run it from the command line or as a scheduled task or as an autorun task in Windows or...
 Since version 1.10.0 you can use Nix to build and install swyh-rs-cli as a service. The Nix files are contributed by @ein-shved. I don't use Nix myself.
@@ -392,22 +392,22 @@ MAC: I'm sorry but I don't have one... If you have one and would like to contrib
 
 ### AI use
 
-  Since version 1.19 I started using Claude for code review or advice, occasionally letting Claude insert or replace some code where I thought that Claude was right and/or did better than me (which was not always the case). I'm not a fan of vibe coding, I want to be responsible for every line of code in swyh-rs.
+Since version 1.19 I started using Claude for code review or advice, occasionally letting Claude insert or replace some code where I thought that Claude was right and/or did better than me (which was not always the case). I'm not a fan of vibe coding, I want to be responsible for every line of code in swyh-rs.
 
 ### Screenshots
 
 - the Status settings tab:
 
-<img width="700" height="927" alt="Schermafdruk van 2026-11-03 10-10-41" src="https://github.com/user-attachments/assets/2863bbb6-f3f5-415c-9b17-9c1c7a024b76" />
+![Status tab](docs/status-tab.png)
 
 - the App settings tab:
 
-<img width="700" height="927" alt="Schermafdruk van 2026-11-03 10-11-06" src="https://github.com/user-attachments/assets/6086117b-bd9f-40f9-a2f2-43d79ff067e5" />
+![App tab](docs/app-tab.png)
 
 - the Network settings tab:
 
-<img width="700" height="927" alt="Schermafdruk van 2026-11-03 10-11-28" src="https://github.com/user-attachments/assets/ceb464f7-9f47-497d-8b22-e9180e35d7c9" />
+![Network tab](docs/network-tab.png)
 
 - the Audio settings tab:
 
-<img width="700" height="927" alt="Schermafdruk van 2026-11-03 10-11-54" src="https://github.com/user-attachments/assets/a3664e80-195f-40f4-8135-c30e187197e3" />
+![Audio tab](docs/audio-tab.png)

@@ -29,6 +29,7 @@ winget settings --enable LocalManifestFiles
 ```
 
 ## Initial creation (first submission)
+
 This only had to be done once (for 1.21.0). It's kept here in case the
 package ever has to be recreated.
 

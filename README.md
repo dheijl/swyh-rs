@@ -173,7 +173,7 @@ On Linux systems that capture audio through PulseAudio without PipeWire (for exa
 
 The cause is the ALSA PulseAudio plugin waking up the audio capture thread long before a full buffer of audio is available. With the default (small) capture buffer this happens thousands of times per second. Changing the PulseAudio scheduling (`tsched=0`) does not help.
 
-The workaround (since 1.21.3) is a larger fixed capture buffer: select **Capture buffer** _20 ms_ (or _40 ms_) in the Audio tab, or use `-B 20` with the CLI, and restart swyh-rs. In a test VM this lowered the CPU usage of swyh-rs from about 20% to 3%. The capture buffer adds 2 x the selected value to the latency, which is small compared to the buffering in most renderers. If the audio device rejects the fixed buffer, swyh-rs logs a warning and falls back to the default.
+The workaround (since 1.21.3) is a larger fixed capture buffer: select **Capture buffer** _20 ms_ (or _40 ms_) in the Audio tab, or use `-B 20` with the CLI, and restart swyh-rs. In a test VM this lowered the CPU usage of swyh-rs from about 20% to 3% with 20 ms, and to 1-2% with 40 ms. The capture buffer adds 2 x the selected value to the latency, which is small compared to the buffering in most renderers. If the audio device rejects the fixed buffer, swyh-rs logs a warning and falls back to the default.
 
 Recent Linux distributions using PipeWire, Windows and macOS are not affected, so leave the setting at _Default_ there.
 

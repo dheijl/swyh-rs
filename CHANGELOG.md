@@ -1,5 +1,7 @@
 # swyh-rs Changelog
 
+- 1.21.3 (unreleased)
+
 - 1.21.2 (Dec 20 2026, dheijl)
   - CLI: fix Readme for -D option and exit on -h
   - flacstream: greatly simplify the faint white noise generator (used when inject silence is not active in the absence of audio).

@@ -154,7 +154,7 @@ Used by:
 - smallvec 1.16.7 (<https://github.com/smallvec/smallvec>)
 - socket2 0.6.7 (<https://github.com/rust-lang/socket2>)
 - strsim 0.11.1 (<https://github.com/rapidfuzz/strsim-rs>)
-- swyh-rs 1.21.2 (<https://github.com/dheijl/swyh-rs/>)
+- swyh-rs 1.21.3 (<https://github.com/dheijl/swyh-rs/>)
 - syn 2.0.119 (<https://github.com/dtolnay/syn>)
 - syn 3.0.10 (<https://github.com/dtolnay/syn>)
 - sys-locale 0.3.2 (<https://github.com/1Password/sys-locale>)

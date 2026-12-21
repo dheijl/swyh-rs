@@ -295,7 +295,11 @@ pub fn capture_buffer_size(
     if buffer_ms == 0 {
         return BufferSize::Default;
     }
-    let frames = (sample_rate.saturating_mul(buffer_ms) / 1000).max(1);
+    let frames = sample_rate.saturating_mul(buffer_ms) / 1000;
+    debug_assert!(
+        frames > 0,
+        "zero-frame capture buffer: {buffer_ms} ms at {sample_rate} Hz"
+    );
     match *supported {
         SupportedBufferSize::Range { min, max } if min <= max => {
             BufferSize::Fixed(frames.clamp(min, max))

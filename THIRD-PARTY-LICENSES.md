@@ -139,7 +139,7 @@ Used by:
 - ref-cast 1.0.27 (<https://github.com/dtolnay/ref-cast>)
 - ref-cast-impl 1.0.27 (<https://github.com/dtolnay/ref-cast>)
 - rustc-hash 2.1.5 (<https://github.com/rust-lang/rustc-hash>)
-- rustix 1.1.6 (<https://github.com/bytecodealliance/rustix>)
+- rustix 1.1.7 (<https://github.com/bytecodealliance/rustix>)
 - rustversion 1.0.23 (<https://github.com/dtolnay/rustversion>)
 - scopeguard 1.2.0 (<https://github.com/bluss/scopeguard>)
 - serde 1.0.230 (<https://github.com/serde-rs/serde>)

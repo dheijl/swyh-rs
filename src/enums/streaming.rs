@@ -95,26 +95,32 @@ pub enum StreamSize {
     U64maxNotChunked,
 }
 
-// streamsize/chunkthreshold pairs for tiny-http response.
-// The "NotChunked" variants set content-length to MAX-1 and chunk-threshold to MAX
-// so tiny-http never triggers chunked transfer (threshold must exceed content-length).
-pub(crate) const NONECHUNKED: (Option<usize>, usize) = (None, 8192);
-pub(crate) const U32MAXCHUNKED: (Option<usize>, usize) = (Some(u32::MAX as usize), 8192);
-pub(crate) const U32MAXNOTCHUNKED: (Option<usize>, usize) =
-    (Some((u32::MAX - 1) as usize), u32::MAX as usize);
-pub(crate) const U64MAXCHUNKED: (Option<usize>, usize) = (Some(u64::MAX as usize), 8192);
-pub(crate) const U64MAXNOTCHUNKED: (Option<usize>, usize) =
-    (Some((u64::MAX - 1) as usize), u64::MAX as usize);
+/// Body-size parameters for a tiny-http response, see [`StreamSize::values`].
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub struct BodySize {
+    /// Declared `Content-Length`, `None` if unknown.
+    pub content_length: Option<usize>,
+    /// Content length from which tiny-http switches to chunked transfer.
+    pub chunk_threshold: usize,
+}
 
 impl StreamSize {
+    /// The tiny-http content length and chunked threshold for this stream size.
+    ///
+    /// The "NotChunked" variants set the content length to MAX-1 and the threshold to MAX
+    /// so tiny-http never triggers chunked transfer (threshold must exceed content length).
     #[must_use]
-    pub const fn values(&self) -> (Option<usize>, usize) {
-        match self {
-            StreamSize::NoneChunked => NONECHUNKED,
-            StreamSize::U32maxChunked => U32MAXCHUNKED,
-            StreamSize::U32maxNotChunked => U32MAXNOTCHUNKED,
-            StreamSize::U64maxChunked => U64MAXCHUNKED,
-            StreamSize::U64maxNotChunked => U64MAXNOTCHUNKED,
+    pub const fn values(self) -> BodySize {
+        let (content_length, chunk_threshold) = match self {
+            StreamSize::NoneChunked => (None, 8192),
+            StreamSize::U32maxChunked => (Some(u32::MAX as usize), 8192),
+            StreamSize::U32maxNotChunked => (Some((u32::MAX - 1) as usize), u32::MAX as usize),
+            StreamSize::U64maxChunked => (Some(u64::MAX as usize), 8192),
+            StreamSize::U64maxNotChunked => (Some((u64::MAX - 1) as usize), u64::MAX as usize),
+        };
+        BodySize {
+            content_length,
+            chunk_threshold,
         }
     }
 }
@@ -276,10 +282,10 @@ impl StreamingContext {
         let bits_per_sample = params
             .bd
             .unwrap_or(BitDepth::from(cfg.bits_per_sample.unwrap_or(16)));
-        let (streamsize, chunksize) = params
+        let body_size = params
             .ss
-            .map(|ss| ss.values())
-            .unwrap_or_else(|| cfg.stream_size_for(streaming_format).unwrap().values());
+            .unwrap_or_else(|| cfg.stream_size_for(streaming_format).unwrap())
+            .values();
         // tiny_http can't use chunked transfer-encoding for HTTP/1.0 (it didn't
         // exist before 1.1), and without a declared Content-Length it falls back
         // to buffering the *entire* response body into memory via `read_to_end()`
@@ -294,10 +300,10 @@ impl StreamingContext {
         // large declared size, same trick already used for the WAV/RF64 headers'
         // own "infinite" size fields) whenever nothing more specific was already
         // requested.
-        let (streamsize, chunksize) = if streamsize.is_none() && *rq.http_version() <= (1, 0) {
+        let body_size = if body_size.content_length.is_none() && *rq.http_version() <= (1, 0) {
             StreamSize::U64maxNotChunked.values()
         } else {
-            (streamsize, chunksize)
+            body_size
         };
 
         StreamingContext {
@@ -310,8 +316,8 @@ impl StreamingContext {
             latency_reduction_msec: cfg.latency_reduction_msec.unwrap_or(0),
             remote_addr,
             remote_ip,
-            chunksize,
-            streamsize,
+            chunksize: body_size.chunk_threshold,
+            streamsize: body_size.content_length,
             url,
             use_dither: Dither::from(cfg.use_dither.unwrap_or(true)),
             slim: params.slim,
@@ -344,5 +350,29 @@ impl StreamingContext {
     pub fn dlna_audio_string(&self) -> String {
         self.streaming_format
             .dlna_audio_string(self.bits_per_sample)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stream_size_values() {
+        const U32: usize = u32::MAX as usize;
+        const U64: usize = u64::MAX as usize;
+        for (size, content_length, chunk_threshold) in [
+            (StreamSize::NoneChunked, None, 8192),
+            (StreamSize::U32maxChunked, Some(U32), 8192),
+            (StreamSize::U32maxNotChunked, Some(U32 - 1), U32),
+            (StreamSize::U64maxChunked, Some(U64), 8192),
+            (StreamSize::U64maxNotChunked, Some(U64 - 1), U64),
+        ] {
+            let expected = BodySize {
+                content_length,
+                chunk_threshold,
+            };
+            assert_eq!(size.values(), expected, "{size}");
+        }
     }
 }

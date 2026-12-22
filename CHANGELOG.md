@@ -3,6 +3,7 @@
 - 1.21.3 (unreleased)
   - add an optional fixed audio capture buffer (Default/20/40 ms): GUI (Audio tab "Capture buffer") and CLI (`-B/--capture_buffer`), default is unchanged (audio backend decides). It works around high CPU usage when capturing through the ALSA PulseAudio plugin without PipeWire, e.g. Ubuntu 20.04 in a QEMU/KVM VM, where the capture thread was woken ~20 times per audio period: 20 ms lowered swyh-rs CPU usage from about 20% to 3%, 40 ms to 1-2%. If the device rejects the fixed buffer, capture falls back to the default buffer. See the Readme. Added with the assistance of Claude.
   - CLI: accept the documented long options `--bits` and `--player_ip`; until now only the undocumented `--bits_per_sample` and `--player` worked (both still do).
+  - refactor(streaming): replace stream size tuple consts with BodySize struct
 
 - 1.21.2 (Dec 20 2026, dheijl)
   - CLI: fix Readme for -D option and exit on -h

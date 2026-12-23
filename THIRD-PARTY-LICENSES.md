@@ -6,7 +6,7 @@ swyh-rs uses the FLTK GUI toolkit (<https://fltk.org>) through fltk-rs.
 
 ## Overview
 
-- MIT License (206)
+- MIT License (204)
 - BSD 3-Clause "New" or "Revised" License (17)
 - Apache License 2.0 (2)
 - Unicode License v3 (2)
@@ -94,7 +94,7 @@ Used by:
 - js-sys 0.3.107 (<https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/js-sys>)
 - lexopt 0.3.2 (<https://github.com/blyxxyz/lexopt>)
 - libc 0.2.192 (<https://github.com/rust-lang/libc>)
-- libmimalloc-sys 0.1.49 (<https://github.com/purpleprotocol/mimalloc_rust/tree/master/libmimalloc-sys>)
+- libmimalloc-sys 3.7.3 (<https://github.com/microsoft/mimalloc>)
 - libredox 0.1.25 (<https://gitlab.redox-os.org/redox-os/libredox.git>)
 - linux-raw-sys 0.12.1 (<https://github.com/sunfishcode/linux-raw-sys>)
 - local-ip-address 0.6.15 (<https://github.com/LeoBorai/local-ip-address>)
@@ -102,7 +102,7 @@ Used by:
 - log 0.4.35 (<https://github.com/rust-lang/log>)
 - mach2 0.6.0 (<https://github.com/JohnTitor/mach2>)
 - memchr 2.8.4 (<https://github.com/BurntSushi/memchr>)
-- mimalloc 0.1.52 (<https://github.com/purpleprotocol/mimalloc_rust>)
+- mimalloc 3.7.3 (<https://github.com/microsoft/mimalloc>)
 - minipaste 0.1.0 (<https://github.com/MoAlyousef/minipaste>)
 - miniz_oxide 0.9.1 (<https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide>)
 - multiversion_no_op 1.0.0 (<https://github.com/hsivonen/multiversion_no_op>)
@@ -160,9 +160,9 @@ Used by:
 - sys-locale 0.3.2 (<https://github.com/1Password/sys-locale>)
 - termcolor 1.4.1 (<https://github.com/BurntSushi/termcolor>)
 - thiserror 1.0.69 (<https://github.com/dtolnay/thiserror>)
-- thiserror 2.0.21 (<https://github.com/dtolnay/thiserror>)
+- thiserror 2.0.23 (<https://github.com/dtolnay/thiserror>)
 - thiserror-impl 1.0.69 (<https://github.com/dtolnay/thiserror>)
-- thiserror-impl 2.0.21 (<https://github.com/dtolnay/thiserror>)
+- thiserror-impl 2.0.23 (<https://github.com/dtolnay/thiserror>)
 - time 0.3.55 (<https://github.com/time-rs/time>)
 - time-core 0.1.9 (<https://github.com/time-rs/time>)
 - time-macros 0.2.32 (<https://github.com/time-rs/time>)

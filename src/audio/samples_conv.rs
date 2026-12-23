@@ -43,8 +43,9 @@ const HALF_LSB_16_SIMD: f32x4 = f32x4::splat(32_768.0);
 /// paths unbiased and the math symmetric.
 const HALF_LSB_24_SIMD: f32x4 = f32x4::splat(128.0);
 
-/// Turn 32 bytes of raw RNG output (4 WyRand `u64`s) into one f32x4 of triangular-PDF
-/// (TPDF) dither for 16-bit quantization, in the post-multiply f32 domain. Each lane is
+/// Generate one f32x4 of triangular-PDF (TPDF) dither for 16-bit quantization, in the
+/// post-multiply f32 domain, from 32 bytes (4 WyRand `u64`s) of `fastrand`'s per-thread
+/// RNG. Tests make it deterministic with `fastrand::seed()`. Each lane is
 /// `(u1 − u2) · LSB`, with u1, u2 ∼ U[0, 1). Peak amplitude ±1 LSB, mean 0, triangular
 /// density on (−1, 1) LSB.
 ///
@@ -57,15 +58,22 @@ const HALF_LSB_24_SIMD: f32x4 = f32x4::splat(128.0);
 /// factor are folded into one combined splat constant applied after the subtract, since
 /// `(u1·MUL − u2·MUL) · LSB == (u1 − u2) · (MUL·LSB)`.
 ///
-/// Shared by the thread-local production path ([`tpdf_dither_lanes_16_threadlocal`]) and
-/// the seeded test path (`tpdf_dither_lanes_16_seeded` in `tests`), so both exercise the
-/// same bit-level conversion — only the entropy source differs.
+/// Draws entropy via one `fastrand::fill` call rather than 8 separate `fastrand::f32()`
+/// calls. `fastrand::f32()` does not inline across the crate boundary in this build
+/// (confirmed via disassembly: each call is a real `call` through the GOT, re-entering
+/// the thread-local `Cell` take/replace guard every time), so 8 calls pay that dispatch
+/// 8 times; `fill()` pays it once and then just loops the plain `#[inline]` WyRand step
+/// inside `fastrand` itself (add + widening multiply + xor, see `Rng::gen_u64`) with no
+/// further dispatch.
 #[inline(always)]
-fn tpdf_dither_lanes_16_from_bytes(buf: [u8; 32]) -> f32x4 {
+fn tpdf_dither_lanes_16() -> f32x4 {
     // MUL·LSB collapses to 2^-15 exactly (65536.0 / 2^31 == 2^-15), so the [0, 1) scale
     // and the LSB scale combine into a single constant applied once, after the subtract.
     const COMBINED_SCALE: f32 = LSB_AT_16BIT_POST_MULT / (1u32 << 31) as f32;
     const COMBINED_SCALE_SIMD: f32x4 = f32x4::splat(COMBINED_SCALE);
+
+    let mut buf = [0u8; 32];
+    fastrand::fill(&mut buf);
 
     let mut u1 = [0.0f32; 4];
     let mut u2 = [0.0f32; 4];
@@ -78,22 +86,6 @@ fn tpdf_dither_lanes_16_from_bytes(buf: [u8; 32]) -> f32x4 {
     }
 
     (f32x4::from_array(u1) - f32x4::from_array(u2)) * COMBINED_SCALE_SIMD
-}
-
-/// Generate one f32x4 of TPDF dither, reading from `fastrand`'s per-thread RNG.
-///
-/// Draws entropy via one `fastrand::fill` call rather than 8 separate `fastrand::f32()`
-/// calls. `fastrand::f32()` does not inline across the crate boundary in this build
-/// (confirmed via disassembly: each call is a real `call` through the GOT, re-entering
-/// the thread-local `Cell` take/replace guard every time), so 8 calls pay that dispatch
-/// 8 times; `fill()` pays it once and then just loops the plain `#[inline]` WyRand step
-/// inside `fastrand` itself (add + widening multiply + xor, see `Rng::gen_u64`) with no
-/// further dispatch.
-#[inline(always)]
-fn tpdf_dither_lanes_16_threadlocal() -> f32x4 {
-    let mut buf = [0u8; 32];
-    fastrand::fill(&mut buf);
-    tpdf_dither_lanes_16_from_bytes(buf)
 }
 
 /// Convert an f32 sample slice to i32, 4 samples at a time, using `quantize`.
@@ -197,8 +189,7 @@ fn clamp_and_scale(f32_simd: f32x4) -> f32x4 {
 /// though `round_int` itself rounds correctly.
 #[inline(always)]
 pub(crate) fn f32x4_to_i32x4_16_dither(f32_simd: f32x4) -> [i32; 4] {
-    let pre_quant =
-        clamp_and_scale(f32_simd) + tpdf_dither_lanes_16_threadlocal() + HALF_LSB_16_SIMD;
+    let pre_quant = clamp_and_scale(f32_simd) + tpdf_dither_lanes_16() + HALF_LSB_16_SIMD;
     (pre_quant.round_int() >> BitDepth::Bits16.shift_value()).to_array()
 }
 
@@ -370,18 +361,7 @@ pub fn downmix_to_stereo(samples: &[f32], channels: u16, stereo: &mut Vec<f32>) 
 mod tests {
     use super::*;
 
-    /// Test-only seeded variant of the TPDF dither generator. The production code
-    /// uses `tpdf_dither_lanes_16_threadlocal` (which reads `fastrand`'s thread-local
-    /// state); for deterministic tests we want to control the seed directly. Shares
-    /// `tpdf_dither_lanes_16_from_bytes` with production, so only the entropy source
-    /// (a seeded `Rng` instance vs. the thread-local) differs.
-    fn tpdf_dither_lanes_16_seeded(rng: &mut fastrand::Rng) -> f32x4 {
-        let mut buf = [0u8; 32];
-        rng.fill(&mut buf);
-        tpdf_dither_lanes_16_from_bytes(buf)
-    }
-
-    /// Test-only mirror of `tpdf_dither_lanes_16_from_bytes`'s bit-splitting, returning
+    /// Test-only mirror of `tpdf_dither_lanes_16`'s bit-splitting, returning
     /// the raw `(u1, u2)` pairs *before* subtraction. Each pair is the low/high 32-bit
     /// half of a single WyRand `u64` output — used to check whether those halves behave
     /// as independent draws (see `test_tpdf_dither_halves_are_uncorrelated`).
@@ -488,11 +468,11 @@ mod tests {
         // 10 000 dither samples at 16-bit should have mean within ±0.1 LSB of zero.
         // (Standard error of mean for U(-1,1)+U(-1,1) over N samples is √(2/3 N) LSB,
         // ≈ 0.0082 LSB at N=10 000 — 0.1 LSB is a comfortable bound.)
-        let mut rng = fastrand::Rng::with_seed(0xDEAD_BEEF);
+        fastrand::seed(0xDEAD_BEEF);
         let mut sum = 0.0f64;
         let mut count = 0u32;
         for _ in 0..2500 {
-            let lanes = tpdf_dither_lanes_16_seeded(&mut rng).to_array();
+            let lanes = tpdf_dither_lanes_16().to_array();
             for v in lanes {
                 sum += v as f64;
                 count += 1;
@@ -509,9 +489,9 @@ mod tests {
     fn test_tpdf_dither_peak_within_two_lsb() {
         // TPDF on (u1 - u2) has support (-1, 1) LSB. Allow a small epsilon for
         // floating-point boundary effects.
-        let mut rng = fastrand::Rng::with_seed(42);
+        fastrand::seed(42);
         for _ in 0..2500 {
-            let lanes = tpdf_dither_lanes_16_seeded(&mut rng).to_array();
+            let lanes = tpdf_dither_lanes_16().to_array();
             for v in lanes {
                 let abs_lsb = v.abs() / LSB_AT_16BIT_POST_MULT;
                 assert!(
@@ -525,13 +505,11 @@ mod tests {
     #[test]
     fn test_tpdf_dither_seeded_deterministic() {
         // Regression guard: with a fixed seed the dither sequence must be reproducible.
-        let mut rng_a = fastrand::Rng::with_seed(123);
-        let mut rng_b = fastrand::Rng::with_seed(123);
-        for _ in 0..16 {
-            let a = tpdf_dither_lanes_16_seeded(&mut rng_a).to_array();
-            let b = tpdf_dither_lanes_16_seeded(&mut rng_b).to_array();
-            assert_eq!(a, b);
-        }
+        let tpdf_dither = |seed| {
+            fastrand::seed(seed);
+            std::array::from_fn::<_, 16, _>(|_| tpdf_dither_lanes_16().to_array())
+        };
+        assert_eq!(tpdf_dither(123), tpdf_dither(123));
     }
 
     #[test]

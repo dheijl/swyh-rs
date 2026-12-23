@@ -109,7 +109,7 @@ fn tpdf_dither_batched_fill() -> f32x4 {
     diffs * f32x4::splat(65536.0_f32)
 }
 
-// Current production approach (mirrors samples_conv.rs `tpdf_dither_lanes_16_from_bytes`
+// Current production approach (mirrors samples_conv.rs `tpdf_dither_lanes_16`
 // after the u1/u2 vectorization): same `fastrand::fill` draw, but the two u32 halves of
 // each word are collected into separate u1/u2 lanes and subtracted as a single SIMD
 // SUBPS, with the `[0, 1)` scale and `· LSB` factor folded into one combined splat

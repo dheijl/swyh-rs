@@ -104,8 +104,7 @@ fn quantize_chunks<Q: Fn(f32x4) -> [i32; 4]>(
     i32_samples: &mut Vec<i32>,
     quantize: Q,
 ) {
-    // extend_from_slice per chunk is deliberate: a pre-sized resize() + write-in-place
-    // loop measured no faster (the zero-fill resize)
+    // extend_from_slice per chunk is deliberate: i32_samples has ample capacity
     let (chunks, remainder) = f32_samples.as_chunks::<4>();
     chunks.iter().for_each(|chunk| {
         let f32_array = f32x4::from_array(*chunk);

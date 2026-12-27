@@ -81,7 +81,7 @@ sys-locale = "0.3"
 tiny_http_dh = { version = "0.12.4" }
 toml = "1.2.3"
 unic-langid = "0.9.6"
-ureq = { version = "3.6.0", default-features = false, features = [
+ureq = { version = "3.6.1", default-features = false, features = [
     "charset",
     "gzip",
 ] }

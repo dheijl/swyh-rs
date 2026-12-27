@@ -5,6 +5,7 @@
   - CLI: accept the documented long options `--bits` and `--player_ip`; until now only the undocumented `--bits_per_sample` and `--player` worked (both still do).
   - refactor(streaming): replace stream size tuple consts with BodySize struct
   - refactor(audio): simplify tpdf dithering
+  - add ZH-TW translation (PR #315 by @skydreamer0)
 
 - 1.21.2 (Dec 20 2026, dheijl)
   - CLI: fix Readme for -D option and exit on -h

@@ -26,6 +26,7 @@ const LOCALES: &[(&str, &str)] = &[
     ("ja-JP", include_str!("../../locales/ja-JP/main.ftl")),
     ("nl-NL", include_str!("../../locales/nl-NL/main.ftl")),
     ("zh-CN", include_str!("../../locales/zh-CN/main.ftl")),
+    ("zh-TW", include_str!("../../locales/zh-TW/main.ftl")),
 ];
 
 type Bundle = FluentBundle<FluentResource>;

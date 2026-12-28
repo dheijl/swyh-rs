@@ -32,18 +32,44 @@ fn detect_default_language() -> String {
     let Some(l) = locale else {
         return "en-US".to_string();
     };
-    if supported.contains(&l) {
-        println!("Used locale: {l}");
-        return l;
+    let language = match_language(&l, &supported);
+    println!("Used locale: {language}");
+    language
+}
+
+/// Pick the best supported language for a system locale:
+/// exact match, then Traditional Chinese variants => zh-TW,
+/// then the first language with the same base language, then en-US.
+fn match_language(locale: &str, supported: &[String]) -> String {
+    let find = |pred: &dyn Fn(&str) -> bool| supported.iter().find(|s| pred(s)).cloned();
+    find(&|s| s == locale)
+        .or_else(|| {
+            is_traditional_chinese(locale)
+                .then(|| find(&|s| s == "zh-TW"))
+                .flatten()
+        })
+        .or_else(|| {
+            let base = locale.get(..2)?;
+            find(&|s| s.contains(base))
+        })
+        .unwrap_or_else(|| "en-US".to_string())
+}
+
+/// True for zh-Hant*, and for zh-TW/zh-HK/zh-MO without an explicit script
+/// (an explicit script wins: zh-Hans-HK is Simplified Chinese).
+fn is_traditional_chinese(locale: &str) -> bool {
+    let mut subtags = locale.split(['-', '_']);
+    if !subtags
+        .next()
+        .is_some_and(|lang| lang.eq_ignore_ascii_case("zh"))
+    {
+        return false;
     }
-    let Some(base_locale) = l.get(..2) else {
-        return "en-US".to_string();
-    };
-    let Some(locale) = supported.into_iter().find(|s| s.contains(base_locale)) else {
-        return "en-US".to_string();
-    };
-    println!("Used fallback locale: {locale}");
-    locale
+    subtags.next().is_some_and(|tag| {
+        ["Hant", "TW", "HK", "MO"]
+            .iter()
+            .any(|t| tag.eq_ignore_ascii_case(t))
+    })
 }
 
 // default values for Serde
@@ -494,6 +520,43 @@ mod tests {
         let mut f = NamedTempFile::new().unwrap();
         write!(f, "{content}").unwrap();
         f
+    }
+
+    #[test]
+    fn match_language_exact_base_and_fallback() {
+        let supported = available_languages();
+        for (locale, expected) in [
+            ("nl-NL", "nl-NL"),
+            ("nl-BE", "nl-NL"),
+            ("fr-CH", "fr-FR"),
+            ("en-GB", "en-US"),
+            ("de", "de-DE"),
+            ("pt-BR", "en-US"),
+            ("C", "en-US"),
+            ("", "en-US"),
+        ] {
+            assert_eq!(match_language(locale, &supported), expected, "{locale}");
+        }
+    }
+
+    #[test]
+    fn match_language_chinese_variants() {
+        let supported = available_languages();
+        for (locale, expected) in [
+            ("zh-TW", "zh-TW"),
+            ("zh-HK", "zh-TW"),
+            ("zh-MO", "zh-TW"),
+            ("zh-Hant", "zh-TW"),
+            ("zh-Hant-TW", "zh-TW"),
+            ("zh-Hant-HK", "zh-TW"),
+            ("zh", "zh-CN"),
+            ("zh-CN", "zh-CN"),
+            ("zh-SG", "zh-CN"),
+            ("zh-Hans-CN", "zh-CN"),
+            ("zh-Hans-HK", "zh-CN"),
+        ] {
+            assert_eq!(match_language(locale, &supported), expected, "{locale}");
+        }
     }
 
     #[test]

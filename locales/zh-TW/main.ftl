@@ -148,10 +148,10 @@ cli-ctrlc-no-connections = ^C：沒有使用中的 HTTP 串流連線
 cli-ctrlc-timeout = ^C：等待 HTTP 串流關閉逾時 - 正在結束。
 
 # Streaming server messages
-srv-listening = 串流伺服器正在接聽 http://{ $addr }/stream/swyh.wav
+srv-listening = 串流伺服器正在監聽 http://{ $addr }/stream/swyh.wav
 srv-default-streaming = 預設串流取樣率：{ $rate }，每個取樣的位元數：{ $bps }，格式：{ $format }
 srv-start-error = 啟動伺服器執行緒時發生錯誤：{ $error }
-srv-thread-error = 伺服器執行緒因錯誤而結束 { $error }
+srv-thread-error = 伺服器執行緒因錯誤而結束：{ $error }
 srv-streaming-request = 來自 { $addr } 的串流要求 { $url }
 srv-feedback-error = HTTP 伺服器：寫入回饋通道時發生錯誤 { $error }
 srv-streaming-info = 正在串流 { $audio }，輸入取樣格式 { $fmt }，聲道數=2，取樣率={ $rate }，位元數 = { $bps }，目的地 { $addr }

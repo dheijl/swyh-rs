@@ -28,7 +28,7 @@ Used by:
 - arc-swap 1.9.5 (<https://github.com/vorner/arc-swap>)
 - ascii 1.1.0 (<https://github.com/tomprogrammer/rust-ascii>)
 - base64 0.23.1 (<https://github.com/marshallpierce/rust-base64>)
-- bitflags 2.13.2 (<https://github.com/bitflags/bitflags>)
+- bitflags 2.13.3 (<https://github.com/bitflags/bitflags>)
 - block2 0.6.2 (<https://github.com/madsmtm/objc2>)
 - bumpalo 3.20.4 (<https://github.com/fitzgen/bumpalo>)
 - bytemuck 1.25.2 (<https://github.com/Lokathor/bytemuck>)

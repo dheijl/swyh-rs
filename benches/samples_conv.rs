@@ -2,7 +2,7 @@
 //! SSSE3 / `vqtbl1q_u8` on NEON) byte-pack implementations against a scalar
 //! reference, measuring `samples_to_i32` throughput at 16-bit and 24-bit depth, and
 //! comparing its `extend_from_slice` output loop against a rejected write-in-place
-//! alternative.
+//! alternative and its thread-local dither RNG against one RNG per buffer.
 //!
 //! Run with:
 //!   cargo bench --bench samples_conv
@@ -409,6 +409,100 @@ fn bench_samples_to_i32_extend_vs_inplace(c: &mut Criterion) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Dither RNG scope: fastrand's thread-local RNG on every 4-sample chunk (production) vs.
+// one local `Rng` per buffer, forked from the thread-local one on entry.
+// `threadlocal` and `per_buffer` share the loop and quantizer below, so they differ only
+// in where the RNG lives; `production` is a control that should match `threadlocal`.
+// ---------------------------------------------------------------------------
+
+/// Same loop as the production `quantize_chunks`, but `FnMut` so that the quantizer can
+/// own mutable RNG state.
+#[inline(always)]
+fn quantize_chunks_mut<Q: FnMut(f32x4) -> [i32; 4]>(
+    f32_samples: &[f32],
+    i32_samples: &mut Vec<i32>,
+    mut quantize: Q,
+) {
+    let (chunks, remainder) = f32_samples.as_chunks::<4>();
+    for chunk in chunks {
+        i32_samples.extend_from_slice(&quantize(f32x4::from_array(*chunk)));
+    }
+    if remainder.len() == 2 {
+        let tail = f32x4::from_array([remainder[0], remainder[1], 0.0, 0.0]);
+        i32_samples.extend_from_slice(&quantize(tail)[0..2]);
+    }
+}
+
+/// Same math as the production `f32x4_to_i32x4_16_dither`, with the dither passed in.
+#[inline(always)]
+fn quantize_16_with_dither(v: f32x4, dither: f32x4) -> [i32; 4] {
+    let scaled =
+        v.fast_min(f32x4::splat(1.0)).fast_max(f32x4::splat(-1.0)) * f32x4::splat(2_147_483_648.0);
+    let pre_quant = scaled + dither + f32x4::splat(32_768.0);
+    (pre_quant.round_int() >> BitDepth::Bits16.shift_value()).to_array()
+}
+
+/// Same as `tpdf_dither_signed_simd`, drawing from an explicit RNG.
+#[inline(always)]
+fn tpdf_dither_signed_simd_rng(rng: &mut fastrand::Rng) -> f32x4 {
+    const SCALE: f32x4 = f32x4::splat(65536.0_f32 / (1u64 << 32) as f32);
+
+    let mut buf = [[0u8; 16]; 2];
+    rng.fill(buf.as_flattened_mut());
+
+    let a = f32x4::from_i32x4(i32x4::from_ne_bytes(buf[0]));
+    let b = f32x4::from_i32x4(i32x4::from_ne_bytes(buf[1]));
+    (a - b) * SCALE
+}
+
+#[inline(never)]
+fn samples_to_i32_dither_threadlocal(f32_samples: &[f32], i32_samples: &mut Vec<i32>) {
+    i32_samples.clear();
+    quantize_chunks_mut(f32_samples, i32_samples, |v| {
+        quantize_16_with_dither(v, tpdf_dither_signed_simd())
+    });
+}
+
+#[inline(never)]
+fn samples_to_i32_dither_per_buffer(f32_samples: &[f32], i32_samples: &mut Vec<i32>) {
+    i32_samples.clear();
+    let mut rng = fastrand::Rng::new();
+    quantize_chunks_mut(f32_samples, i32_samples, |v| {
+        quantize_16_with_dither(v, tpdf_dither_signed_simd_rng(&mut rng))
+    });
+}
+
+fn bench_dither_rng_scope(c: &mut Criterion) {
+    // Same sizes as the output strategy benchmark: a 10 ms callback and a larger buffer.
+    const SIZES: [usize; 2] = [962, 4098];
+
+    for n in SIZES {
+        let samples: Vec<f32> = (0..n).map(|i| (i as f32 / n as f32) * 2.0 - 1.0).collect();
+        let mut out = Vec::with_capacity(n);
+
+        let mut g = c.benchmark_group(format!("dither_rng_scope_{n}"));
+        g.throughput(Throughput::Elements(n as u64));
+        g.bench_function("production", |b| {
+            b.iter(|| {
+                samples_to_i32(
+                    black_box(&samples),
+                    black_box(&mut out),
+                    BitDepth::Bits16,
+                    Dither::Dither,
+                )
+            })
+        });
+        g.bench_function("threadlocal", |b| {
+            b.iter(|| samples_to_i32_dither_threadlocal(black_box(&samples), black_box(&mut out)))
+        });
+        g.bench_function("per_buffer", |b| {
+            b.iter(|| samples_to_i32_dither_per_buffer(black_box(&samples), black_box(&mut out)))
+        });
+        g.finish();
+    }
+}
+
 criterion_group!(
     benches,
     bench_tpdf_dither,
@@ -416,5 +510,6 @@ criterion_group!(
     bench_byte_pack_buffer,
     bench_samples_to_i32,
     bench_samples_to_i32_extend_vs_inplace,
+    bench_dither_rng_scope,
 );
 criterion_main!(benches);

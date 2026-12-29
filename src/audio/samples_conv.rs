@@ -12,7 +12,7 @@
 //! quantization noise floor (~−141 dBFS) is below the threshold of audibility on any
 //! consumer playback chain, so dither is skipped.
 
-use wide::{f32x4, u8x16};
+use wide::{f32x4, i32x4, u8x16};
 
 use crate::enums::streaming::{BitDepth, Dither};
 
@@ -46,17 +46,18 @@ const HALF_LSB_24_SIMD: f32x4 = f32x4::splat(128.0);
 /// Generate one f32x4 of triangular-PDF (TPDF) dither for 16-bit quantization, in the
 /// post-multiply f32 domain, from 32 bytes (4 WyRand `u64`s) of `fastrand`'s per-thread
 /// RNG. Tests make it deterministic with `fastrand::seed()`. Each lane is
-/// `(u1 − u2) · LSB`, with u1, u2 ∼ U[0, 1). Peak amplitude ±1 LSB, mean 0, triangular
-/// density on (−1, 1) LSB.
+/// `(u1 − u2) · LSB`, with u1, u2 uniform over an interval of width 1. Peak amplitude
+/// ±1 LSB, mean 0, triangular density on (−1, 1) LSB.
 ///
-/// Each `u64` is split into two `u32` halves via `(half >> 1) as f32` — the same shift
-/// trick `fastrand::f32_inclusive` applies to a full 64-bit draw, applied here twice per
-/// word. WyRand's multiply step already mixes entropy across all 64 output bits, so the
-/// two halves are independent-enough draws; this gets 8 values out of 4 RNG state
-/// updates instead of 8. The two halves of each word are collected into separate `u1`/`u2`
-/// lanes and subtracted as a single SIMD op; the `[0, 1)` scale (`MUL`) and the `· LSB`
-/// factor are folded into one combined splat constant applied after the subtract, since
-/// `(u1·MUL − u2·MUL) · LSB == (u1 − u2) · (MUL·LSB)`.
+/// The 32 bytes are loaded directly as two `i32x4`s of signed draws, uniform on
+/// [−2³¹, 2³¹). Being signed rather than [0, 1) makes no difference: the common offset
+/// cancels in the subtract. The `2^-32` range scale and the `· LSB` factor are folded
+/// into one splat constant applied after the subtract.
+///
+/// Lane `i` subtracts 32-bit halves of two *different* WyRand words. The two halves of
+/// any one word land in neighbouring lanes (i.e. the L and R samples of a frame), so
+/// their independence matters between channels; both are covered by
+/// `test_tpdf_dither_draws_are_uncorrelated`.
 ///
 /// Draws entropy via one `fastrand::fill` call rather than 8 separate `fastrand::f32()`
 /// calls. `fastrand::f32()` does not inline across the crate boundary in this build
@@ -67,25 +68,15 @@ const HALF_LSB_24_SIMD: f32x4 = f32x4::splat(128.0);
 /// further dispatch.
 #[inline(always)]
 fn tpdf_dither_lanes_16() -> f32x4 {
-    // MUL·LSB collapses to 2^-15 exactly (65536.0 / 2^31 == 2^-15), so the [0, 1) scale
-    // and the LSB scale combine into a single constant applied once, after the subtract.
-    const COMBINED_SCALE: f32 = LSB_AT_16BIT_POST_MULT / (1u32 << 31) as f32;
-    const COMBINED_SCALE_SIMD: f32x4 = f32x4::splat(COMBINED_SCALE);
+    // 65536 / 2^32 == 2^-16 exactly
+    const SCALE: f32x4 = f32x4::splat(LSB_AT_16BIT_POST_MULT / (1u64 << 32) as f32);
 
-    let mut buf = [0u8; 32];
-    fastrand::fill(&mut buf);
+    let mut buf = [[0u8; 16]; 2];
+    fastrand::fill(buf.as_flattened_mut());
 
-    let mut u1 = [0.0f32; 4];
-    let mut u2 = [0.0f32; 4];
-    // 32 bytes split into 8-byte words, so the remainder is always empty
-    let (words, _) = buf.as_chunks::<8>();
-    for (i, w) in words.iter().enumerate() {
-        let word = u64::from_ne_bytes(*w);
-        u1[i] = ((word as u32) >> 1) as f32;
-        u2[i] = ((word >> 32) as u32 >> 1) as f32;
-    }
-
-    (f32x4::from_array(u1) - f32x4::from_array(u2)) * COMBINED_SCALE_SIMD
+    let u1 = f32x4::from_i32x4(i32x4::from_ne_bytes(buf[0]));
+    let u2 = f32x4::from_i32x4(i32x4::from_ne_bytes(buf[1]));
+    (u1 - u2) * SCALE
 }
 
 /// Convert an f32 sample slice to i32, 4 samples at a time, using `quantize`.
@@ -360,20 +351,20 @@ pub fn downmix_to_stereo(samples: &[f32], channels: u16, stereo: &mut Vec<f32>) 
 mod tests {
     use super::*;
 
-    /// Test-only mirror of `tpdf_dither_lanes_16`'s bit-splitting, returning
-    /// the raw `(u1, u2)` pairs *before* subtraction. Each pair is the low/high 32-bit
-    /// half of a single WyRand `u64` output — used to check whether those halves behave
-    /// as independent draws (see `test_tpdf_dither_halves_are_uncorrelated`).
-    fn tpdf_raw_pairs_from_bytes(buf: [u8; 32]) -> [(f32, f32); 4] {
-        const MUL: f32 = 1.0 / (1u32 << 31) as f32;
-        let mut pairs = [(0.0f32, 0.0f32); 4];
-        for (i, w) in buf.as_chunks::<8>().0.iter().enumerate() {
-            let word = u64::from_ne_bytes(*w);
-            let u1 = ((word as u32) >> 1) as f32 * MUL;
-            let u2 = ((word >> 32) as u32 >> 1) as f32 * MUL;
-            pairs[i] = (u1, u2);
+    /// Pearson correlation coefficient of a set of `(x, y)` pairs.
+    fn correlation(pairs: &[(f64, f64)]) -> f64 {
+        let count = pairs.len() as f64;
+        let mean_x = pairs.iter().map(|p| p.0).sum::<f64>() / count;
+        let mean_y = pairs.iter().map(|p| p.1).sum::<f64>() / count;
+        let (mut cov, mut var_x, mut var_y) = (0.0, 0.0, 0.0);
+        for (x, y) in pairs {
+            let dx = x - mean_x;
+            let dy = y - mean_y;
+            cov += dx * dy;
+            var_x += dx * dx;
+            var_y += dy * dy;
         }
-        pairs
+        cov / (var_x.sqrt() * var_y.sqrt())
     }
 
     #[test]
@@ -512,47 +503,51 @@ mod tests {
     }
 
     #[test]
-    fn test_tpdf_dither_halves_are_uncorrelated() {
-        // Each TPDF dither value is u1 - u2, where u1/u2 come from the low and high
-        // 32-bit halves of a *single* WyRand u64 output (not two independent state
-        // advances, unlike e.g. two `fastrand::f32()` calls). TPDF correctness relies
-        // on u1 and u2 being independent — if they were strongly correlated (in the
-        // limit, identical), u1 - u2 would collapse toward zero and the dither would
-        // do nothing. This measures the Pearson correlation between u1 and u2 across
-        // many samples as an empirical check that WyRand's multiply-and-fold mixing
-        // step decorrelates the two halves well enough for this use.
+    fn test_tpdf_dither_draws_are_uncorrelated() {
+        // Mirrors how `tpdf_dither_lanes_16` consumes its 32 random bytes: eight signed
+        // 32-bit draws d[0..8], with lane i = d[i] - d[i + 4]. Two properties matter:
+        //  (a) d[i] and d[i + 4] must be independent. If they were strongly correlated
+        //      (in the limit, identical) the difference would collapse toward zero and
+        //      the dither would do nothing.
+        //  (b) d[2k] and d[2k + 1] are the two halves of a *single* WyRand u64, and feed
+        //      neighbouring lanes, i.e. the L and R samples of one frame. Correlation
+        //      here would correlate the dither noise between the channels.
         let mut rng = fastrand::Rng::with_seed(0x5EED_F00D);
         let n = 200_000;
-        let mut u1s = Vec::with_capacity(n * 4);
-        let mut u2s = Vec::with_capacity(n * 4);
+        let mut subtracted = Vec::with_capacity(n * 4);
+        let mut word_halves = Vec::with_capacity(n * 4);
         for _ in 0..n {
             let mut buf = [0u8; 32];
             rng.fill(&mut buf);
-            for (u1, u2) in tpdf_raw_pairs_from_bytes(buf) {
-                u1s.push(u1 as f64);
-                u2s.push(u2 as f64);
+            let (words, _) = buf.as_chunks::<4>();
+            let d: [f64; 8] = std::array::from_fn(|i| f64::from(i32::from_ne_bytes(words[i])));
+            for i in 0..4 {
+                subtracted.push((d[i], d[i + 4]));
+                word_halves.push((d[2 * i], d[2 * i + 1]));
             }
         }
-        let count = u1s.len() as f64;
-        let mean1 = u1s.iter().sum::<f64>() / count;
-        let mean2 = u2s.iter().sum::<f64>() / count;
-        let (mut cov, mut var1, mut var2) = (0.0, 0.0, 0.0);
-        for (a, b) in u1s.iter().zip(u2s.iter()) {
-            let da = a - mean1;
-            let db = b - mean2;
-            cov += da * db;
-            var1 += da * da;
-            var2 += db * db;
-        }
-        let corr = cov / (var1.sqrt() * var2.sqrt());
         // Under true independence the standard error of the sample correlation is
         // ~1/sqrt(N) ≈ 0.0011 at N = 800 000. A 0.02 bound is ~18 SE — generous enough
         // to avoid flakiness from WyRand's non-cryptographic mixing, while still
-        // catching any gross structural correlation between the halves.
-        assert!(
-            corr.abs() < 0.02,
-            "low/high halves of WyRand word are correlated: r = {corr}"
-        );
+        // catching any gross structural correlation.
+        let r = correlation(&subtracted);
+        assert!(r.abs() < 0.02, "subtracted draws are correlated: r = {r}");
+        let r = correlation(&word_halves);
+        assert!(r.abs() < 0.02, "WyRand word halves are correlated: r = {r}");
+    }
+
+    #[test]
+    fn test_tpdf_dither_neighbouring_lanes_are_uncorrelated() {
+        // Same L/R concern as above, measured on the real dither output.
+        fastrand::seed(0x5EED_F00D);
+        let pairs: Vec<(f64, f64)> = (0..100_000)
+            .flat_map(|_| {
+                let v = tpdf_dither_lanes_16().to_array().map(f64::from);
+                [(v[0], v[1]), (v[2], v[3])]
+            })
+            .collect();
+        let r = correlation(&pairs);
+        assert!(r.abs() < 0.02, "L/R dither is correlated: r = {r}");
     }
 
     #[test]

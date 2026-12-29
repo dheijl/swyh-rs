@@ -19,7 +19,7 @@ use swyh_rs::audio::samples_conv::{
     f32_to_i32, i32_to_i16be, i32_to_i16le, i32_to_i24be, i32_to_i24le, samples_to_i32,
 };
 use swyh_rs::enums::streaming::{BitDepth, Dither};
-use wide::f32x4;
+use wide::{f32x4, i32x4};
 
 // ---------------------------------------------------------------------------
 // Scalar reference implementations (always compiled regardless of CPU target)
@@ -109,8 +109,8 @@ fn tpdf_dither_batched_fill() -> f32x4 {
     diffs * f32x4::splat(65536.0_f32)
 }
 
-// Current production approach (mirrors samples_conv.rs `tpdf_dither_lanes_16`
-// after the u1/u2 vectorization): same `fastrand::fill` draw, but the two u32 halves of
+// Superseded production approach (before the full-SIMD load below): same
+// `fastrand::fill` draw, but the two u32 halves of
 // each word are collected into separate u1/u2 lanes and subtracted as a single SIMD
 // SUBPS, with the `[0, 1)` scale and `· LSB` factor folded into one combined splat
 // constant (2^-15) applied after the subtract.
@@ -130,6 +130,22 @@ fn tpdf_dither_vectorized_diff() -> f32x4 {
     }
 
     (f32x4::from_array(u1) - f32x4::from_array(u2)) * f32x4::splat(COMBINED_SCALE)
+}
+
+// Current production approach (mirrors samples_conv.rs `tpdf_dither_lanes_16`): same
+// 32-byte `fastrand::fill` draw, but the bytes are loaded directly as two
+// i32x4 of signed draws, so there is no scalar u64 splitting or shifting. The signed offset
+// cancels in the subtract; the scale is 65536 / 2^32 = 2^-16.
+#[inline(always)]
+fn tpdf_dither_signed_simd() -> f32x4 {
+    const SCALE: f32x4 = f32x4::splat(65536.0_f32 / (1u64 << 32) as f32);
+
+    let mut buf = [[0u8; 16]; 2];
+    fastrand::fill(buf.as_flattened_mut());
+
+    let a = f32x4::from_i32x4(i32x4::from_ne_bytes(buf[0]));
+    let b = f32x4::from_i32x4(i32x4::from_ne_bytes(buf[1]));
+    (a - b) * SCALE
 }
 
 fn bench_tpdf_dither(c: &mut Criterion) {
@@ -172,6 +188,16 @@ fn bench_tpdf_dither(c: &mut Criterion) {
             let mut acc = f32x4::splat(0.0_f32);
             for _ in 0..N / 4 {
                 acc += black_box(tpdf_dither_vectorized_diff());
+            }
+            black_box(acc)
+        })
+    });
+
+    g.bench_function("signed_simd", |b| {
+        b.iter(|| {
+            let mut acc = f32x4::splat(0.0_f32);
+            for _ in 0..N / 4 {
+                acc += black_box(tpdf_dither_signed_simd());
             }
             black_box(acc)
         })

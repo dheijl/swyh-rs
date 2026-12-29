@@ -8,6 +8,7 @@
   - add ZH-TW translation (PR #315 by @skydreamer0)
   - on a fresh install, zh-HK, zh-MO and zh-Hant system locales now default to zh-TW instead of zh-CN.
   - switch back from tiny_http_dh to the upstream tiny_http 0.12.2, which is maintained again and has more complete fixes for CVE-2026-66752 and CVE-2026-66753. The thread pool limit is no longer configurable.
+  - perf(audio): generate TPDF dither fully in SIMD:load the 32 random bytes directly as two i32x4 of signed draws instead of splitting u64 words in a scalar loop. The signed offset cancels in the subtract, so the distribution is unchanged (triangular, zero mean, ±1 LSB). 16-bit dithered conversion takes ~32% less time.
 
 - 1.21.2 (Dec 20 2026, dheijl)
   - CLI: fix Readme for -D option and exit on -h

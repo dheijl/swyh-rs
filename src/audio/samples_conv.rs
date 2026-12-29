@@ -74,8 +74,9 @@ fn tpdf_dither_lanes_16() -> f32x4 {
     let mut buf = [[0u8; 16]; 2];
     fastrand::fill(buf.as_flattened_mut());
 
-    let u1 = f32x4::from_i32x4(i32x4::from_ne_bytes(buf[0]));
-    let u2 = f32x4::from_i32x4(i32x4::from_ne_bytes(buf[1]));
+    let [buf1, buf2] = buf;
+    let u1 = f32x4::from_i32x4(i32x4::from_ne_bytes(buf1));
+    let u2 = f32x4::from_i32x4(i32x4::from_ne_bytes(buf2));
     (u1 - u2) * SCALE
 }
 

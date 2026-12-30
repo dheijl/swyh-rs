@@ -7,19 +7,30 @@ do
         echo "Updating dependencies"
         cargo update 
         cargo upgrade  --verbose
-        echo "rebuilding third-party license file"
-        # third-party license notices (needs: cargo install cargo-about)
-        # awk post-processing of each license's "Used by:" list:
-        # - drops duplicate crate lines (a crate is listed once per license file it ships)
-        # - sorts the crates by name, because cargo-about orders them by license-text group,
-        #   which can differ per platform
-        cargo about generate --all-features about.hbs | awk -v cmd='LC_ALL=C sort' '
+        out=THIRD-PARTY-LICENSES.md
+        # only rebuild when one of the inputs is newer than the license file (or it is missing)
+        if [[ Cargo.toml -nt $out || Cargo.lock -nt $out || about.toml -nt $out || about.hbs -nt $out ]]; then
+            echo "rebuilding third-party license file"
+            # third-party license notices (needs: cargo install cargo-about)
+            # awk post-processing of each license's "Used by:" list:
+            # - drops duplicate crate lines (a crate is listed once per license file it ships)
+            # - sorts the crates by name, because cargo-about orders them by license-text group,
+            #   which can differ per platform
+            if (set -o pipefail; cargo about generate --all-features about.hbs | awk -v cmd='LC_ALL=C sort' '
 /^## /        { if (used) { close(cmd); print "" } used = 0; split("", seen) }
 used && /^- / { if (!seen[$0]++) print | cmd; next }
 used && /^$/  { next }
               { print }
 /^Used by:/   { used = 1; print ""; fflush() }
-END           { if (used) close(cmd) }' > THIRD-PARTY-LICENSES.md
+END           { if (used) close(cmd) }' > "$out.tmp"); then
+                mv "$out.tmp" "$out"
+            else
+                echo "license generation failed, keeping the old $out"
+                rm -f "$out.tmp"
+            fi
+        else
+            echo "third-party license file is up to date"
+        fi
     fi
 done
 #cargo clippy --all --fix --allow-dirty --features=cli -- -W clippy::all -W clippy::pedantic

@@ -52,7 +52,7 @@ ctrlc = { version = "3.5.4", features = ["termination"], optional = true }
 dasp_sample = "0.11.0"
 dirs = "7.0.0"
 ecow = "0.3.1"
-fastrand = "2.5.0"
+fastrand = "3.0.0"
 fluent-uri = "0.4.1"
 fluent-bundle = "0.16.0"
 figura = { version = "3.2.0", features = ["zmij", "foldhash"] }
@@ -104,13 +104,15 @@ rustix = { version = "1.1.7", default-features = false, features = ["process"] }
 [dev-dependencies]
 tempfile = "3"
 criterion = { version = "0.8.2", features = ["html_reports"] }
-fastrand = "2.5.0"
+fastrand = "3.0.0"
 
 [[bench]]
 name = "samples_conv"
 harness = false
 
 [patch.crates-io]
+# drop this line once fastrand 3.0.0 is on crates.io
+fastrand = { git = "https://github.com/smol-rs/fastrand", branch = "next" }
 #zmij = { git = "https://github.com/dtolnay/zmij" }
 #figura = { git = "https://github.com/dheijl/figura_dh" }
 #fltk = { git = "https://github.com/fltk-rs/fltk-rs" }

@@ -87,7 +87,7 @@ fn tpdf_dither_simd_mul() -> f32x4 {
     diffs * f32x4::splat(65536.0_f32)
 }
 
-// Superseded production approach: one `fastrand::fill` call draws 32 bytes (4 WyRand
+// Superseded production approach: one `fastrand::fill` call draws 32 bytes (4 MWC192X
 // u64s) in a single thread-local dispatch; each u64 is split into two u32 halves and
 // scaled to [0, 1) via a per-lane scalar multiply, then the four diffs are packed into
 // an f32x4 (four scalar SUBSSs) before the final SIMD multiply by the LSB constant.

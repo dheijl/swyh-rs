@@ -44,7 +44,7 @@ const HALF_LSB_16_SIMD: f32x4 = f32x4::splat(32_768.0);
 const HALF_LSB_24_SIMD: f32x4 = f32x4::splat(128.0);
 
 /// Generate one f32x4 of triangular-PDF (TPDF) dither for 16-bit quantization, in the
-/// post-multiply f32 domain, from 32 bytes (4 WyRand `u64`s) of `fastrand`'s per-thread
+/// post-multiply f32 domain, from 32 bytes (4 MWC192X `u64`s) of `fastrand`'s per-thread
 /// RNG. Tests make it deterministic with `fastrand::seed()`. Each lane is
 /// `(u1 − u2) · LSB`, with u1, u2 uniform over an interval of width 1. Peak amplitude
 /// ±1 LSB, mean 0, triangular density on (−1, 1) LSB.
@@ -54,7 +54,7 @@ const HALF_LSB_24_SIMD: f32x4 = f32x4::splat(128.0);
 /// cancels in the subtract. The `2^-32` range scale and the `· LSB` factor are folded
 /// into one splat constant applied after the subtract.
 ///
-/// Lane `i` subtracts 32-bit halves of two *different* WyRand words. The two halves of
+/// Lane `i` subtracts 32-bit halves of two *different* MWC192X words. The two halves of
 /// any one word land in neighbouring lanes (i.e. the L and R samples of a frame), so
 /// their independence matters between channels; both are covered by
 /// `test_tpdf_dither_draws_are_uncorrelated`.
@@ -63,8 +63,8 @@ const HALF_LSB_24_SIMD: f32x4 = f32x4::splat(128.0);
 /// calls. `fastrand::f32()` does not inline across the crate boundary in this build
 /// (confirmed via disassembly: each call is a real `call` through the GOT, re-entering
 /// the thread-local `Cell` take/replace guard every time), so 8 calls pay that dispatch
-/// 8 times; `fill()` pays it once and then just loops the plain `#[inline]` WyRand step
-/// inside `fastrand` itself (add + widening multiply + xor, see `Rng::gen_u64`) with no
+/// 8 times; `fill()` pays it once and then just loops the plain `#[inline]` MWC192X step
+/// inside `fastrand` itself (widening multiply + add + xor, see `Rng::gen_u64`) with no
 /// further dispatch.
 #[inline(always)]
 fn tpdf_dither_lanes_16() -> f32x4 {
@@ -510,7 +510,7 @@ mod tests {
         //  (a) d[i] and d[i + 4] must be independent. If they were strongly correlated
         //      (in the limit, identical) the difference would collapse toward zero and
         //      the dither would do nothing.
-        //  (b) d[2k] and d[2k + 1] are the two halves of a *single* WyRand u64, and feed
+        //  (b) d[2k] and d[2k + 1] are the two halves of a *single* MWC192X u64, and feed
         //      neighbouring lanes, i.e. the L and R samples of one frame. Correlation
         //      here would correlate the dither noise between the channels.
         let mut rng = fastrand::Rng::with_seed(0x5EED_F00D);
@@ -529,12 +529,15 @@ mod tests {
         }
         // Under true independence the standard error of the sample correlation is
         // ~1/sqrt(N) ≈ 0.0011 at N = 800 000. A 0.02 bound is ~18 SE — generous enough
-        // to avoid flakiness from WyRand's non-cryptographic mixing, while still
+        // to avoid flakiness from MWC192X's non-cryptographic mixing, while still
         // catching any gross structural correlation.
         let r = correlation(&subtracted);
         assert!(r.abs() < 0.02, "subtracted draws are correlated: r = {r}");
         let r = correlation(&word_halves);
-        assert!(r.abs() < 0.02, "WyRand word halves are correlated: r = {r}");
+        assert!(
+            r.abs() < 0.02,
+            "MWC192X word halves are correlated: r = {r}"
+        );
     }
 
     #[test]

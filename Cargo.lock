@@ -570,6 +570,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
+name = "fastrand"
+version = "3.0.0"
+source = "git+https://github.com/smol-rs/fastrand?branch=next#4f6fbbf478ebe0a33cc1f194c8ba05f9f2e293ec"
+
+[[package]]
 name = "figura"
 version = "3.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1696,7 +1701,7 @@ dependencies = [
  "dasp_sample",
  "dirs",
  "ecow",
- "fastrand",
+ "fastrand 3.0.0",
  "figura",
  "flac-bound",
  "fltk",
@@ -1763,7 +1768,7 @@ version = "3.27.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
- "fastrand",
+ "fastrand 2.5.0",
  "getrandom",
  "once_cell",
  "rustix",

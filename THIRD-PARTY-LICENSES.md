@@ -59,7 +59,7 @@ Used by:
 - encoding_rs 0.8.44 (<https://github.com/hsivonen/encoding_rs>)
 - equivalent 1.0.3 (<https://github.com/indexmap-rs/equivalent>)
 - errno 0.3.15 (<https://github.com/lambda-fairy/rust-errno>)
-- fastrand 2.5.0 (<https://github.com/smol-rs/fastrand>)
+- fastrand 3.0.0 (<https://github.com/smol-rs/fastrand>)
 - figura 3.2.0 (<https://github.com/saverioscagnoli/figura>)
 - flac-bound 0.5.0 (<https://github.com/nabijaczleweli/flac-bound>)
 - flate2 1.2.0 (<https://github.com/rust-lang/flate2-rs>)

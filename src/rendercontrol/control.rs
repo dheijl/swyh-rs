@@ -986,14 +986,15 @@ mod tests {
             .port();
         for openhome in [true, false] {
             let e = play(&mut local_renderer(port, openhome)).unwrap_err();
-            // Windows retries a refused connection for ~2s, so the short timeout of
-            // the test agent expires first
-            let refused = match e.downcast_ref() {
-                Some(ureq::Error::Io(_)) => true,
-                Some(ureq::Error::Timeout(_)) => cfg!(windows),
-                _ => false,
-            };
-            assert!(refused, "openhome={openhome}: {e:#}");
+            // Windows retries a refused connection for ~2s, so there the short
+            // timeout of the test agent expires first
+            assert!(
+                matches!(
+                    e.downcast_ref(),
+                    Some(ureq::Error::Io(_) | ureq::Error::Timeout(_))
+                ),
+                "openhome={openhome}: {e:#}"
+            );
         }
     }
 

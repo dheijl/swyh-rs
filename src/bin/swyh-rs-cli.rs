@@ -269,17 +269,27 @@ fn run() -> Result<()> {
     // in serve-only mode: disable auto_reconnect; else it's always on
     config.auto_reconnect = !serve_only;
 
-    let mut player: Option<Renderer> = None;
-    if !serve_only {
-        match select_primary_renderer(&config) {
-            Some(r) => player = Some(r),
-            // no DLNA renderer matched (yet): not fatal when SlimProto is
-            // enabled, since the requested target may be a SlimProto client
-            // that simply hasn't sent its HELO yet -- the SlimHelo arm in
-            // the message loop below can still start playback once it does
-            None if config.enable_slimproto => {}
-            None => bail!("no renderer available to start playing on"),
+    // pin targets given by name to the IP address of the renderer they match
+    for r in get_renderers().iter().filter_map(RendererKind::as_upnp) {
+        let (addr, name) = (&r.controller.remote_addr, &r.controller.dev_name);
+        claim_target(config.last_renderer.as_mut_slice(), addr, name);
+        claim_target(&mut config.active_renderers, addr, name);
+    }
+
+    if !serve_only && !primary_renderer_found(&config) {
+        // a dry run doesn't wait for renderers that show up later
+        if args.dry_run.is_some() && !config.enable_slimproto {
+            bail!("{}", fl!("cli-no-renderers"));
         }
+        // not fatal: the message loop below starts playing as soon as the
+        // renderer is discovered, or connects as a SlimProto client
+        ui_log(
+            LogCategory::Warning,
+            &format!(
+                "Renderer {} not found yet, will start playing when it shows up.",
+                config.last_renderer.as_deref().unwrap_or_default()
+            ),
+        );
     }
 
     // update config with new args
@@ -305,29 +315,18 @@ fn run() -> Result<()> {
         );
     } else {
         for ip in &config.active_renderers {
-            // clone the renderer out so the RENDERERS read lock is released
-            // before the blocking SOAP calls below
-            if let Some(mut player) = get_renderers()
+            // a separate `let`, so that the RENDERERS read lock is released before
+            // the blocking SOAP calls: in an `if let` it is held for the whole body
+            let renderer = get_renderers()
                 .iter()
                 .filter_map(RendererKind::as_upnp)
-                .find(|&renderer| renderer.controller.remote_addr == *ip)
-                .cloned()
-            {
-                if let Some(vol) = args.volume
-                    && player.volume > -1
-                {
-                    player.set_volume(vol.into());
-                }
-                if play_logged(&mut player, local_addr, streaminfo) {
-                    let pl_name = &player.dev_url;
-                    ui_log(
-                        LogCategory::Info,
-                        &fl!("status-playing-to", "name" = pl_name),
-                    );
-                }
+                .find(|r| r.controller.remote_addr == *ip)
+                .cloned();
+            if let Some(mut renderer) = renderer {
+                start_renderer(&mut renderer, args.volume, local_addr, streaminfo);
                 // also if it failed: a slow renderer may still start streaming,
                 // and must then be stopped at shutdown
-                playing.push(player);
+                playing.push(renderer);
             }
         }
     }
@@ -336,7 +335,7 @@ fn run() -> Result<()> {
     loop {
         while let Ok(msg) = msg_rx.try_recv() {
             match msg {
-                MessageType::SsdpMessage(newr) => {
+                MessageType::SsdpMessage(mut newr) => {
                     if !serve_only {
                         ui_log(
                             LogCategory::Info,
@@ -346,7 +345,21 @@ fn run() -> Result<()> {
                                 "addr" = &newr.controller.remote_addr
                             ),
                         );
-                        get_renderers_mut().push(RendererKind::Upnp(*newr));
+                        get_renderers_mut().push(RendererKind::Upnp(*newr.clone()));
+                        // one of our targets showed up after startup: start playing
+                        let addr = &newr.controller.remote_addr;
+                        if claim_target(
+                            &mut config.active_renderers,
+                            addr,
+                            &newr.controller.dev_name,
+                        ) {
+                            // unless this device is already streaming, on its own
+                            // initiative or as a SlimProto client
+                            if !get_clients().values().any(|c| c.remote_ip == *addr) {
+                                start_renderer(&mut newr, args.volume, local_addr, streaminfo);
+                            }
+                            playing.push(*newr);
+                        }
                     }
                 }
                 // a SlimProto (squeezelite) client sent its HELO handshake:
@@ -522,9 +535,29 @@ fn run() -> Result<()> {
         }
         // handle Ctrl-C: stop all players and exit
         if shutting_down.load(Ordering::Relaxed) {
-            shutdown_ctrlc(serve_only, player.as_ref(), playing);
+            shutdown_ctrlc(playing);
         }
         thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// set the volume (if requested and supported) and start playing on `renderer`
+fn start_renderer(
+    renderer: &mut Renderer,
+    volume: Option<u8>,
+    local_addr: IpAddr,
+    streaminfo: StreamInfo,
+) {
+    if let Some(vol) = volume
+        && renderer.volume > -1
+    {
+        renderer.set_volume(vol.into());
+    }
+    if play_logged(renderer, local_addr, streaminfo) {
+        ui_log(
+            LogCategory::Info,
+            &fl!("status-playing-to", "name" = &renderer.dev_url),
+        );
     }
 }
 
@@ -998,62 +1031,87 @@ fn resolve_player_names(
         );
         args.player_ip = Some(addr);
     }
-    if let Some(active_players) = &args.active_players {
-        let mut ip_players: Vec<String> = Vec::new();
-        active_players.iter().for_each(|ap| {
-            if let Some(addr) = get_renderers()
-                .iter()
-                .filter_map(RendererKind::as_upnp)
-                .find(|r| r.controller.dev_name.contains(ap))
-                .map(|r| r.controller.remote_addr.to_string())
-            {
-                ui_log(
-                    LogCategory::Info,
-                    &fl!("cli-active-renderer", "name" = ap, "addr" = &addr),
-                );
-                ip_players.push(addr);
-            }
-        });
-        if !ip_players.is_empty() {
-            args.active_players = Some(ip_players);
+    if let Some(active_players) = &mut args.active_players {
+        // copy the addresses and names, to not hold the RENDERERS lock while logging
+        let discovered: Vec<(EcoString, String)> = get_renderers()
+            .iter()
+            .filter_map(RendererKind::as_upnp)
+            .map(|r| {
+                (
+                    r.controller.remote_addr.clone(),
+                    r.controller.dev_name.to_string(),
+                )
+            })
+            .collect();
+        for (name, addr) in resolve_targets(active_players, &discovered) {
+            ui_log(
+                LogCategory::Info,
+                &fl!("cli-active-renderer", "name" = &name, "addr" = &addr),
+            );
         }
     }
 }
 
-/// select the primary renderer from the discovered list based on config.
-/// Returns `None` when the requested renderer isn't among the discovered DLNA
-/// renderers -- unlike a plain "not found", this deliberately does not fall
-/// back to some other, unrelated DLNA renderer: with SlimProto enabled the
-/// requested target may well be a SlimProto client that hasn't sent its HELO
-/// yet, and silently redirecting playback to a random DLNA device instead
-/// would be actively wrong.
-fn select_primary_renderer(config: &Configuration) -> Option<Renderer> {
-    let last_renderer = config.last_renderer.as_deref().unwrap_or("");
-    if let Some(pl) = get_renderers()
+/// Replace each target that matches a `discovered` renderer (address, name) with the
+/// address of that renderer, and return the (target, address) pairs that matched.
+/// Targets that are not found (yet) are kept, they may still show up later.
+fn resolve_targets(
+    targets: &mut [String],
+    discovered: &[(EcoString, String)],
+) -> Vec<(String, String)> {
+    let mut resolved = Vec::new();
+    for target in targets {
+        if let Some((addr, _)) = discovered
+            .iter()
+            .find(|(addr, name)| target_matches(target, addr, name))
+        {
+            let id = std::mem::replace(target, addr.to_string());
+            resolved.push((id, addr.to_string()));
+        }
+    }
+    resolved
+}
+
+/// Does the `-o` target `id` (an IP address or part of a name) refer to this renderer?
+/// An IP address must match exactly: renderer names can contain one too (e.g. Sonos),
+/// and "192.168.1.1" is also a part of "192.168.1.10".
+fn target_matches(id: &str, addr: &str, name: &str) -> bool {
+    id == addr || (id.parse::<IpAddr>().is_err() && name.contains(id))
+}
+
+/// Is this renderer one of the `targets`? A target given by name is replaced with
+/// the renderer's IP address, so that no other renderer can match it later.
+fn claim_target(targets: &mut [String], addr: &str, name: &str) -> bool {
+    if targets.iter().any(|t| t == addr) {
+        return true;
+    }
+    let Some(target) = targets.iter_mut().find(|t| target_matches(t, addr, name)) else {
+        return false;
+    };
+    *target = addr.to_string();
+    true
+}
+
+/// Has the primary renderer (`last_renderer`) been discovered as a DLNA renderer?
+/// There is deliberately no fallback to some other renderer: the requested one may
+/// be a SlimProto client that hasn't sent its HELO yet, or may still be switched off.
+fn primary_renderer_found(config: &Configuration) -> bool {
+    let last_renderer = config.last_renderer.as_deref().unwrap_or_default();
+    let found = get_renderers()
         .iter()
         .filter_map(RendererKind::as_upnp)
-        .find(|r| r.controller.remote_addr == last_renderer)
-        .cloned()
-    {
+        .any(|r| r.controller.remote_addr == last_renderer);
+    if found {
         ui_log(
             LogCategory::Info,
-            &fl!("cli-default-player-ip", "ip" = &pl.controller.remote_addr),
+            &fl!("cli-default-player-ip", "ip" = last_renderer),
         );
-        return Some(pl);
     }
-    if config.enable_slimproto {
-        info!(
-            "Renderer {last_renderer} not found among DLNA renderers yet; \
-             will start playback if it connects as a SlimProto client."
-        );
-    } else {
-        error!("{}", fl!("cli-no-renderers"));
-    }
-    None
+    found
 }
 
 /// stop all playing renderers, wait for HTTP connections to drain, then exit
-fn shutdown_ctrlc(serve_only: bool, player: Option<&Renderer>, playing: Vec<Renderer>) -> ! {
+fn shutdown_ctrlc(playing: Vec<Renderer>) -> ! {
     println!("{}", fl!("cli-received-ctrlc"));
     let slim_playing: Vec<_> = get_renderers()
         .iter()
@@ -1061,20 +1119,17 @@ fn shutdown_ctrlc(serve_only: bool, player: Option<&Renderer>, playing: Vec<Rend
         .filter(|r| r.playing)
         .cloned()
         .collect();
-    let had_dlna_target = !serve_only && player.is_some();
-    if (had_dlna_target || !slim_playing.is_empty()) && !get_clients().is_empty() {
-        if had_dlna_target {
-            for mut pl in playing {
-                if get_clients()
-                    .values()
-                    .any(|cs| cs.remote_ip == pl.controller.remote_addr && !cs.is_slim)
-                {
-                    println!(
-                        "{}",
-                        fl!("cli-ctrlc-stopping", "name" = &pl.controller.dev_name)
-                    );
-                    pl.stop_play();
-                }
+    if (!playing.is_empty() || !slim_playing.is_empty()) && !get_clients().is_empty() {
+        for mut pl in playing {
+            if get_clients()
+                .values()
+                .any(|cs| cs.remote_ip == pl.controller.remote_addr && !cs.is_slim)
+            {
+                println!(
+                    "{}",
+                    fl!("cli-ctrlc-stopping", "name" = &pl.controller.dev_name)
+                );
+                pl.stop_play();
             }
         }
         for renderer in &slim_playing {
@@ -1224,5 +1279,84 @@ mod tests {
             classify_name_match("USB Speakers", "usb", None),
             NameMatchAction::Contains
         );
+    }
+
+    #[test]
+    fn target_matches_ip_or_part_of_name() {
+        assert!(target_matches("192.168.1.10", "192.168.1.10", "Kitchen"));
+        assert!(target_matches("Kitch", "192.168.1.10", "Kitchen"));
+        assert!(!target_matches("Bedroom", "192.168.1.10", "Kitchen"));
+    }
+
+    #[test]
+    fn target_ip_is_not_matched_against_the_name() {
+        // Sonos puts its IP address in the name
+        let name = "192.168.1.10 - Sonos Beam";
+        assert!(!target_matches("192.168.1.1", "192.168.1.10", name));
+        assert!(target_matches("Sonos", "192.168.1.10", name));
+    }
+
+    #[test]
+    fn claim_target_by_ip_leaves_targets_unchanged() {
+        let mut targets = names(&["Kitchen", "192.168.1.10"]);
+        assert!(claim_target(&mut targets, "192.168.1.10", "Kitchen"));
+        assert_eq!(targets, names(&["Kitchen", "192.168.1.10"]));
+    }
+
+    #[test]
+    fn claim_target_by_name_is_exclusive() {
+        let mut targets = names(&["Bedroom", "Living"]);
+        assert!(claim_target(&mut targets, "192.168.1.10", "Living left"));
+        assert_eq!(targets, names(&["Bedroom", "192.168.1.10"]));
+        // the name is taken, a second match must not start playing
+        assert!(!claim_target(&mut targets, "192.168.1.11", "Living right"));
+    }
+
+    #[test]
+    fn claim_target_ignores_other_renderers() {
+        assert!(!claim_target(&mut [], "192.168.1.10", "Kitchen"));
+        let mut targets = names(&["192.168.1.20"]);
+        assert!(!claim_target(&mut targets, "192.168.1.10", "Kitchen"));
+        assert_eq!(targets, names(&["192.168.1.20"]));
+    }
+
+    fn discovered(renderers: &[(&str, &str)]) -> Vec<(EcoString, String)> {
+        renderers
+            .iter()
+            .map(|(addr, name)| ((*addr).into(), (*name).to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn resolve_targets_keeps_names_that_are_not_found() {
+        // regression test: "bedroom" used to be dropped if only "kitchen" was found
+        let mut targets = names(&["kitchen", "bedroom"]);
+        let found = discovered(&[("192.168.1.10", "my kitchen")]);
+        let resolved = resolve_targets(&mut targets, &found);
+        assert_eq!(targets, names(&["192.168.1.10", "bedroom"]));
+        assert_eq!(
+            resolved,
+            [("kitchen".to_string(), "192.168.1.10".to_string())]
+        );
+    }
+
+    #[test]
+    fn resolve_targets_keeps_ip_addresses_mixed_with_names() {
+        // regression test: IP addresses used to be dropped if a name was resolved,
+        // 192.168.1.30 could be a SlimProto client that is not in the list
+        let mut targets = names(&["192.168.1.20", "kitchen", "192.168.1.30"]);
+        let found = discovered(&[("192.168.1.10", "kitchen"), ("192.168.1.20", "bedroom")]);
+        resolve_targets(&mut targets, &found);
+        assert_eq!(
+            targets,
+            names(&["192.168.1.20", "192.168.1.10", "192.168.1.30"])
+        );
+    }
+
+    #[test]
+    fn resolve_targets_without_renderers_changes_nothing() {
+        let mut targets = names(&["kitchen", "192.168.1.20"]);
+        assert!(resolve_targets(&mut targets, &[]).is_empty());
+        assert_eq!(targets, names(&["kitchen", "192.168.1.20"]));
     }
 }

@@ -123,7 +123,7 @@ The query parmeters in the query string override the configured values.
 Example: `http://{your-pc-ip}/stream/swyh.flac?bd=24&ss=nonechunked`
 
 When running the CLI with the -x option, that is effectively the only way to access the swyh-rs audio server.
-This is also true when running the GUI if SSDP discovery has been disabled by setting the SSDP interval to 0.0.
+This is also true when running the GUI if both SSDP discovery (SSDP interval set to 0.0) and SlimProto support have been disabled.
 
 ### Where to get it and how to install
 
@@ -152,9 +152,8 @@ If it doesn't work for you, please open a new issue and include all the debug lo
 - Kaspersky Antivirus can prevent audio capture, so you may have to add an exception for swyh-rs (thanks @JWolvers).
 - streaming to Logitech Media Server does not work ([issue # 40](https://github.com/dheijl/swyh-rs/issues/40))
 - Since 1.20.4 the published x86-64 binaries require **SSSE3** support (any x86-64 CPU made in roughly the last 20 years has this). If you run on very old hardware you will need to recompile without the `target-cpu=native` / SSSE3 flags in `.cargo/config.toml`.
-- CPAL 0.18 (used since 1.20.3-RCx) is more thorough when enumerating audio device configurations, which causes a noticeable increase in startup time on Linux. Debug builds are significantly slower than release builds in this regard. This has been fixed in the current CPAL master (June 3, 2026).
 - streaming to Linn devices may now work: basic HTTP Range header support was added in 1.20.3-RC4 to handle Linn's partial-content requests (see issue #45). This has not been tested with real hardware.
-- if for some reason your config file gets corrupted/invalid it will be replaced with a default configuration at startup instead of panic-ing when deserializing.
+- if for some reason your config file gets corrupted/invalid it will be replaced with a default configuration at startup instead of panic-ing when deserializing. Since 1.21.3 the unusable file is first saved as `<configfile>.bad`.
 - high CPU usage with PulseAudio in a QEMU/KVM VM without PipeWire: see [High CPU usage with PulseAudio in a VM](#high-cpu-usage-with-pulseaudio-in-a-vm) below.
 - when using WAV/RF64/LPCM with an MPD/FFMPEG based player like MoOde, you get a 5 second delay caused by FFMPEG analyzing the input stream. You can reduce this by specifying acceptable limits for analyzing audio in the MPD config like shown below, or you can use FLAC instead (recommended).
 
@@ -192,7 +191,7 @@ When swyh-rs starts, it:
 - displays a button for every discovered renderer, together with a volume slider if the renderer supports volume control — drag the slider to change the volume; hold Shift while dragging to copy the new volume to all currently active renderers
 - clicking a renderer button uses the OpenHome/AvTransport/SlimProto protocol to instruct it to play the audio stream from the built-in web server
 
-SSDP discovery reruns every x minutes in the background; newly found renderers are added automatically. Renderers that disappear are kept in the GUI since SSDP (UDP-based) is not guaranteed reliable. Setting the SSP interval to 0 disables the SSDP discovery, causing swyh-rs to run in "serve-only" mode where the player has to start the streaming, like explained below.
+SSDP discovery reruns every x minutes in the background; newly found renderers are added automatically. Renderers that disappear are kept in the GUI since SSDP (UDP-based) is not guaranteed reliable. Setting the SSDP interval to 0 disables SSDP discovery: UPnP/DLNA players then have to start the streaming themselves, as explained below. SlimProto (squeezelite) players are still discovered, unless SlimProto support is disabled too.
 
 You can also enter the web server URL directly in a renderer — for instance in MoOde as a web radio at `http://{ip_address}:5901/stream/swyh.flac` — so you can start playing from the renderer's own UI while swyh-rs is running.
 
@@ -254,12 +253,12 @@ and restart Pipewire.
 
 - **Network interface**: select the network interface used for SSDP discovery and streaming. On a multihomed machine swyh-rs defaults to the interface that connects to the internet. Change this when a VPN or secondary interface is involved.
 - **HTTP port**: the port the streaming web server listens on (default 5901). If you use a firewall, allow incoming HTTP connections on this port from your renderer(s).
-- **SSDP interval** (minutes): how often SSDP discovery reruns in the background. Minimum is 0.5 minutes. Set to 0.0 to disable discovery entirely, putting swyh-rs into "_serve only_" mode — useful when running it purely as a local internet radio station.
+- **SSDP interval** (minutes): how often SSDP discovery reruns in the background. Minimum is 0.5 minutes. Set to 0.0 to disable SSDP discovery. If you also disable SlimProto, swyh-rs runs in "_serve only_" mode — useful when running it purely as a local internet radio station.
 - **Run SSDP discovery now**: triggers an immediate SSDP discovery run without waiting for the next scheduled interval. Useful when swyh-rs is already running and you power on a new renderer.
 
 #### App tab
 
-- **Language / Theme**: select the UI language and FLTK colour theme. Supported languages: en-US, nl-NL, fr-FR, it-IT, de-DE, es-ES, cy-GB, zh-CN, zh-TW, ja-JP. On a fresh installation the system locale is used automatically; if the exact locale has no translation, the nearest base locale is tried (e.g. nl-BE → nl-NL, fr-CH → fr-FR), falling back to en-US.
+- **Language / Theme**: select the UI language and FLTK colour theme. Supported languages: en-US, nl-NL, fr-FR, it-IT, de-DE, es-ES, cy-GB, zh-CN, zh-TW, ja-JP. On a fresh installation the system locale is used automatically; if the exact locale has no translation, the nearest base locale is tried (e.g. nl-BE → nl-NL, fr-CH → fr-FR), falling back to en-US. Traditional Chinese locales (zh-HK, zh-MO, zh-Hant) use zh-TW.
 - **Log level**: set the logging verbosity (info / debug). Log files are written to the _.swyh-rs_ folder in your home directory. Use the debug build and a console window to capture Rust "panic" messages that a release build cannot log.
 - **Auto-resume**: automatically resume streaming if a renderer stops unexpectedly. Always try disabling _Chunked Transfer Encoding_ first to see if that alone fixes the problem before enabling Auto-resume.
 - **Auto-reconnect**: re-activate all renderers that were active when swyh-rs was last closed.
@@ -325,12 +324,14 @@ Recognized options:
 The default values for missing options are given between square brackets. Refer to the GUI description for an explanation of the options.
 Most options except -h, -n and -x are saved in the config file, so once a config is working to your liking you no longer have to provide them.
 
-Options -h, -n and -x will ignore the optional boolean argument (true/false) if specified. Specifying the option alone is equivalent to true.
+Options -h and -n don't take a value. Option -x accepts an optional true/false (since 1.21.3), but is not saved in the config file. Specifying the option alone is equivalent to true.
 Other boolean options accept an optional true/false, because they are remembered in the config file and you should be able to change the stored value.
 
 Short options allow you to append the value to the short option, for example -R44100 is equivalent to -R 44100 and --sample_rate 44100, same for -xno etc...
 
 Boolean values accept y/yes/n/no/t/true/f/false/1/0.
+
+Since 1.21.3, an unknown option, or a missing value for an option that needs one, is an error. These used to be silently ignored, so check your scripts if the CLI no longer starts.
 
 Like the GUI, swyh-rs-cli speaks SlimProto directly (see [SlimProto (Squeezelite) support](#slimproto-squeezelite-support)), enabled by default; disable it with `-P false` / `--slimproto false`. Discovered squeezelite clients are treated the same as UPnP/DLNA renderers for the `-o` option. Since squeezelite clients don't report their volume, it is set to 20% unless you specify a starting volume with `-v`.
 
@@ -342,6 +343,8 @@ You can also specify a sounde source **name** instead of an index, or a unique s
 
 For the player(s) **-o** you can also use the name(s) or a sub-string unique to the player name(s) instead of the IP address(es).
 
+Since 1.21.3, if a player given with `-o` (or the last used player) is not found at startup, for example because it is still switched off, swyh-rs-cli waits and starts playing as soon as it is discovered. New UPnP/DLNA renderers are found at the next SSDP run, so this can take up to the SSDP interval (`-i`, default 10 minutes).
+
 Streaming is started automatically, and you can stop and restart streaming with the remote of your player as long as the app is running.
 The only way to stop the cli app is by killing it, with "CONTROL C" or task manager or any other way you use to kill processes.
 You can run as many instances simultaneously as you like as long as you start each one with its own configuration id value (-c option).
@@ -349,7 +352,7 @@ I suppose you could run it from the command line or as a scheduled task or as an
 Since version 1.10.0 you can use Nix to build and install swyh-rs-cli as a service. The Nix files are contributed by @ein-shved. I don't use Nix myself.
 
 When using the **-x (--serve_only)** option, no SSDP discovery is run, and playing is not started (ignoring the -o option). Instead swyh-rs-cli immediately starts listening for streaming requests from renderers until you terminate it.
-If you do not specify a player swyh-rs-cli switches to serve_only mode.
+If you do not specify a player and there is no last used player, swyh-rs-cli switches to serve_only mode.
 
 ### Latency and streaming format and stream duration
 

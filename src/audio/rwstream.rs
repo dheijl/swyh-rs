@@ -168,7 +168,7 @@ impl ChannelStream {
         header_offset: usize,
     ) -> ChannelStream {
         let flac_channel = if context.streaming_format == StreamingFormat::Flac {
-            Some(FlacChannel::new(
+            Some(FlacChannel::start(
                 rx.clone(),
                 context.sample_rate,
                 context.bits_per_sample,
@@ -196,7 +196,7 @@ impl ChannelStream {
             hdr
         })
         .filter(|hdr| !hdr.is_empty());
-        let chs = ChannelStream {
+        ChannelStream {
             s: tx,
             r: rx,
             sample_cursor: SampleCursor::default(),
@@ -220,17 +220,6 @@ impl ChannelStream {
                 u64::from(context.latency_reduction_msec),
             ))),
             drop_streak: Arc::new(AtomicUsize::new(0)),
-        };
-        if context.streaming_format == StreamingFormat::Flac {
-            chs.start_flac_encoder();
-        }
-        chs
-    }
-
-    /// start the flac encoder in a seperate thread
-    fn start_flac_encoder(&self) {
-        if let Some(flac_channel) = &self.flac_channel {
-            flac_channel.run();
         }
     }
 
@@ -304,7 +293,7 @@ impl ChannelStream {
         self.flac_cursor.fill(buf, || {
             flac_in
                 .recv()
-                .map_err(|_| Error::other("FLAC channel receive error."))
+                .map_err(|_| Error::other("the FLAC encoder has stopped"))
         })
     }
 

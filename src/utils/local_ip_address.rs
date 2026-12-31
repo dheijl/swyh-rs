@@ -3,6 +3,7 @@
 //! [`get_local_addr`] returns the preferred outbound IP address;
 //! [`get_interfaces`] enumerates all IPv4 interfaces.
 
+use crate::utils::ui_logger::{LogCategory, ui_log};
 use if_addrs::IfAddr;
 #[cfg(feature = "cli")]
 use local_ip_address::local_ip;
@@ -28,8 +29,15 @@ pub fn get_local_addr() -> Option<IpAddr> {
     local_ip().ok()
 }
 
+/// Returns the addresses of all IPv4 interfaces; empty (and logged) if they can't be enumerated.
 pub fn get_interfaces() -> Vec<String> {
-    let ifaces = if_addrs::get_if_addrs().expect("could not get interfaces");
+    let ifaces = if_addrs::get_if_addrs().unwrap_or_else(|e| {
+        ui_log(
+            LogCategory::Error,
+            &format!("Unable to enumerate the network interfaces: {e}"),
+        );
+        Vec::new()
+    });
     ifaces
         .iter()
         .filter(|iface| matches!(iface.addr, IfAddr::V4(..)))

@@ -84,7 +84,6 @@ err-capture-stream = Fout { $error } bij afvangen van audio input stream
 audio-capture-receiving = Audio afvangen ontvangt nu samples.
 
 # FLAC encoder
-err-flac-already-running = Flac encoder is al actief!
 err-flac-cant-start = Kan de FLAC encoder niet starten
 err-flac-start-error = Flac encoder start fout { $error }
 flac-encoder-end = Flac encoder thread: einde.

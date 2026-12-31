@@ -321,10 +321,7 @@ pub fn capture_output_audio(
     let device = device_wrap.as_ref();
     ui_log(
         LogCategory::Info,
-        &fl!(
-            "audio-capturing-from",
-            "name" = get_device_name(device).expect("Could not get default audio device name")
-        ),
+        &fl!("audio-capturing-from", "name" = device_wrap.name()),
     );
     ui_log(
         LogCategory::Info,

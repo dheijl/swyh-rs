@@ -151,7 +151,7 @@ Used by:
 - simdutf8 0.1.5 (<https://github.com/rusticstuff/simdutf8>)
 - simplelog 0.12.2 (<https://github.com/drakulix/simplelog.rs>)
 - slab 0.4.12 (<https://github.com/tokio-rs/slab>)
-- smallvec 1.16.7 (<https://github.com/smallvec/smallvec>)
+- smallvec 1.16.8 (<https://github.com/smallvec/smallvec>)
 - socket2 0.6.7 (<https://github.com/rust-lang/socket2>)
 - strsim 0.11.1 (<https://github.com/rapidfuzz/strsim-rs>)
 - swyh-rs 1.21.3 (<https://github.com/dheijl/swyh-rs/>)

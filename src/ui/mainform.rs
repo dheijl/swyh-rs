@@ -1649,10 +1649,15 @@ impl MainForm {
         let mut restartbutton = Button::default().with_label(&fl!("btn-apply-config"));
         restartbutton.set_label_color(Color::Red);
         restartbutton.set_callback(|_| {
-            std::process::Command::new(std::env::current_exe().unwrap().into_os_string())
-                .spawn()
-                .expect("Unable to spawn myself!");
-            std::process::exit(0)
+            let spawned =
+                std::env::current_exe().and_then(|exe| std::process::Command::new(exe).spawn());
+            match spawned {
+                Ok(_) => std::process::exit(0),
+                Err(e) => ui_log(
+                    LogCategory::Error,
+                    &format!("Unable to restart, please restart manually: {e}"),
+                ),
+            }
         });
         flx_restart.add(&restartbutton);
         flx_restart.hide();

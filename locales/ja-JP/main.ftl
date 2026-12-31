@@ -83,7 +83,6 @@ err-capture-stream = オーディオ入力ストリームのキャプチャエ�
 audio-capture-receiving = オーディオキャプチャがサンプルを受信中です。
 
 # FLAC encoder
-err-flac-already-running = FLAC エンコーダーはすでに実行中です！
 err-flac-cant-start = FLAC エンコーダーを開始できません
 err-flac-start-error = FLAC エンコーダー起動エラー { $error }
 flac-encoder-end = FLAC エンコーダースレッド：終了。

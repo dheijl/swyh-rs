@@ -83,7 +83,6 @@ err-capture-stream = Error { $error } al capturar el stream de entrada de audio
 audio-capture-receiving = La captura de audio está recibiendo muestras.
 
 # FLAC encoder
-err-flac-already-running = ¡El codificador FLAC ya está en ejecución!
 err-flac-cant-start = No se puede iniciar el codificador FLAC
 err-flac-start-error = Error de inicio del codificador FLAC { $error }
 flac-encoder-end = Hilo del codificador FLAC: fin.

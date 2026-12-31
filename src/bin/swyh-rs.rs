@@ -28,7 +28,7 @@ use swyh_rs::{
         },
     },
     rendercontrol::{StreamInfo, WavData, find_matching_upnp_renderer},
-    server::streaming_server::{StreamerFeedBack, run_server},
+    server::streaming_server::{StreamerFeedBack, bind_server, run_server},
     ui::{level_meter::LevelMeter, mainform::MainForm},
     utils::{
         configuration::Configuration,
@@ -166,10 +166,8 @@ fn main() {
             }
         }
     }
-    if let Some(ref s) = stream
-        && s.play().is_err()
-    {
-        ui_log(LogCategory::Error, &fl!("err-play-stream"));
+    if let Some(ref s) = stream {
+        play_capture_stream(s);
     }
 
     // If silence injector is on, create a silence injector stream and keep it alive
@@ -220,9 +218,6 @@ fn main() {
         wd,
         msg_tx.clone(),
     );
-
-    // give the webserver a chance to start
-    thread::yield_now();
 
     // run the GUI event loop; app::awake() is used by threads to trigger UI updates
     while app::wait() {
@@ -354,10 +349,15 @@ fn main() {
                             }
                         }
                     }
-                    if let Some(ref s) = stream
-                        && s.play().is_err()
-                    {
-                        ui_log(LogCategory::Error, &fl!("err-play-stream"));
+                    if let Some(ref s) = stream {
+                        play_capture_stream(s);
+                    } else {
+                        ui_log(
+                            LogCategory::Error,
+                            &format!(
+                                "Audio capture could not be resumed after {capture_retry_count} attempts."
+                            ),
+                        );
                     }
                 }
             }
@@ -365,6 +365,16 @@ fn main() {
     } // while app::wait()
 
     shutdown_and_exit();
+}
+
+/// start the capture stream, a failure is only logged
+fn play_capture_stream(stream: &cpal::Stream) {
+    if let Err(e) = stream.play() {
+        ui_log(
+            LogCategory::Error,
+            &format!("{} ({e})", fl!("err-play-stream")),
+        );
+    }
 }
 
 /// configure simplelog to write to file (and terminal in debug/Linux builds)
@@ -625,17 +635,28 @@ fn spawn_rms_monitor(wd: WavData, rms_rx: Receiver<AudioSamples>, meter: LevelMe
     }
 }
 
-/// spawn the HTTP streaming webserver thread
+/// start the HTTP streaming webserver;
+/// a failure (e.g. port in use) is logged, so that the GUI stays available to fix it
 fn spawn_webserver(
     local_addr: IpAddr,
     server_port: u16,
     wd: WavData,
     feedback_tx: Sender<MessageType>,
 ) {
+    let server = match bind_server(local_addr, server_port) {
+        Ok(server) => server,
+        Err(e) => {
+            ui_log(
+                LogCategory::Error,
+                &fl!("srv-start-error", "error" = format!("{e:#}")),
+            );
+            return;
+        }
+    };
     let jh = thread::Builder::new()
         .name("swyh_rs_webserver".into())
         .stack_size(THREAD_STACK)
-        .spawn(move || run_server(&local_addr, server_port, wd, &feedback_tx));
+        .spawn(move || run_server(server, wd, &feedback_tx));
     if let Err(e) = jh {
         ui_log(
             LogCategory::Error,

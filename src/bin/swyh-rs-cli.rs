@@ -10,6 +10,7 @@ use std::{
     fs::File,
     net::IpAddr,
     path::Path,
+    process::ExitCode,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -20,6 +21,7 @@ use std::{
 
 #[global_allocator]
 static GLOBAL: MiMalloc = MiMalloc;
+use anyhow::{Context, Result, bail};
 use cpal::{SampleFormat, SupportedStreamConfig, traits::StreamTrait};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use ecow::EcoString;
@@ -45,7 +47,7 @@ use swyh_rs::{
         },
     },
     rendercontrol::{Renderer, StreamInfo, WavData, discover, new_agent},
-    server::streaming_server::run_server,
+    server::streaming_server::{bind_server, run_server},
     utils::{
         commandline::Args,
         configuration::Configuration,
@@ -58,24 +60,33 @@ use swyh_rs::{
 
 pub const APP_NAME: &str = "SWYH-RS-CLI";
 
-fn main() -> Result<(), i32> {
+fn main() -> ExitCode {
+    let Err(e) = run() else {
+        return ExitCode::SUCCESS;
+    };
+    // the logger also writes to stderr, but it may not have been set up yet
+    if log::max_level() == LevelFilter::Off {
+        eprintln!("Error: {e:#}");
+    } else {
+        error!("{e:#}");
+    }
+    ExitCode::FAILURE
+}
+
+fn run() -> Result<()> {
     let shutting_down = Arc::new(AtomicBool::new(false));
     // gracefully exit on Ctrl-C
     let shutdown = shutting_down.clone();
     ctrlc::set_handler(move || {
         shutdown.store(true, Ordering::Relaxed);
     })
-    .expect("Error setting Ctrl-C handler");
+    .context("unable to set the Ctrl-C handler")?;
 
     // collect command line arguments
     let mut args = Args::default();
     if let Err(errors) = args.parse() {
-        for e in &errors {
-            eprintln!("Argument error: {e}");
-        }
         args.usage();
-        println!("{args:?}\n");
-        return Err(1);
+        bail!("invalid arguments:\n  {}", errors.join("\n  "));
     }
     if args.help {
         args.usage();
@@ -113,7 +124,7 @@ fn main() -> Result<(), i32> {
     }
     config.monitor_rms = false;
 
-    setup_logging(&config, args.log_level);
+    setup_logging(&config, args.log_level)?;
 
     info!(
         "{} V {}(build: {}) - Running on {}, {}, {} - Logging started.",
@@ -136,7 +147,7 @@ fn main() -> Result<(), i32> {
 
     let mut audio_output_device =
         select_audio_source_cli(&mut args, &mut config, audio_output_device_opt)
-            .expect("No default audio device");
+            .with_context(|| fl!("err-no-audio-device"))?;
 
     // get the list of available networks and log them
     let networks = get_interfaces();
@@ -153,7 +164,7 @@ fn main() -> Result<(), i32> {
     }
     let capture_buffer_ms = config.capture_buffer_msec.unwrap_or(0);
 
-    let local_addr = resolve_local_addr_cli(args.ip_address.as_deref(), &mut config, &networks);
+    let local_addr = resolve_local_addr_cli(args.ip_address.as_deref(), &mut config, &networks)?;
     let (audio_cfg, wd) = build_wav_data(&audio_output_device, &config);
 
     // raise process priority a bit to prevent audio stuttering under cpu load
@@ -165,21 +176,22 @@ fn main() -> Result<(), i32> {
     // the capture -> distributor channel: decouples the CPAL callback from the
     // O(clients) fan-out and RMS dispatch (see run_sample_distributor)
     let capture_channel = unbounded();
-    spawn_cli_sample_distributor(capture_channel.clone().1, rms_channel.clone().0);
+    spawn_cli_sample_distributor(capture_channel.clone().1, rms_channel.clone().0)?;
 
     // capture system audio
     debug!("Try capturing system audio");
     let capture_chan1 = capture_channel.clone();
-    let Some(mut stream) = capture_output_audio(
+    // only held to keep the capture running, hence the underscore
+    let mut _capture_stream = capture_output_audio(
         &audio_output_device,
         &audio_cfg,
         capture_buffer_ms,
         capture_chan1.0,
-    ) else {
-        ui_log(LogCategory::Error, &fl!("err-capture-audio"));
-        return Err(-2);
-    };
-    stream.play().expect("Unable to play audio stream");
+    )
+    .with_context(|| fl!("err-capture-audio"))?;
+    _capture_stream
+        .play()
+        .with_context(|| fl!("err-play-stream"))?;
 
     // If silence injector is on, create a silence injector stream and keep it alive
     let _silence_stream = {
@@ -210,7 +222,7 @@ fn main() -> Result<(), i32> {
     // if only serving: no ssdp discovery
     if !serve_only || args.dry_run.is_some() {
         ui_log(LogCategory::Info, &fl!("status-starting-ssdp"));
-        spawn_cli_ssdp_updater(msg_tx.clone(), config.ssdp_interval_mins);
+        spawn_cli_ssdp_updater(msg_tx.clone(), config.ssdp_interval_mins)?;
     }
 
     // start the SlimProto (squeezelite) discovery responder and TCP control listener
@@ -224,15 +236,16 @@ fn main() -> Result<(), i32> {
 
     apply_streaming_args(&args, &mut config);
 
-    // start the webserver
-    spawn_cli_webserver(
-        local_addr,
-        config.server_port.unwrap_or_default(),
-        wd,
-        msg_tx.clone(),
-    );
-    // give the web server thread a chance to start
-    thread::yield_now();
+    // start the webserver; not needed for a dry run, which must also be possible
+    // while another instance is using the port
+    if args.dry_run.is_none() {
+        spawn_cli_webserver(
+            local_addr,
+            config.server_port.unwrap_or_default(),
+            wd,
+            msg_tx.clone(),
+        )?;
+    }
 
     // translate player names to IP addresses using SSDP discovery results
     if !serve_only && (args.player_ip.is_some() || config.last_renderer.is_some()) {
@@ -262,7 +275,7 @@ fn main() -> Result<(), i32> {
             // that simply hasn't sent its HELO yet -- the SlimHelo arm in
             // the message loop below can still start playback once it does
             None if config.enable_slimproto => {}
-            None => return Err(-1),
+            None => bail!("no renderer available to start playing on"),
         }
     }
 
@@ -451,6 +464,7 @@ fn main() -> Result<(), i32> {
                 }
                 MessageType::CaptureAborted => {
                     let mut capture_retry_count = 0i32;
+                    let mut resumed = false;
                     while capture_retry_count < 5 {
                         thread::sleep(Duration::from_millis(250));
                         capture_retry_count += 1;
@@ -475,12 +489,27 @@ fn main() -> Result<(), i32> {
                                 capture_buffer_ms,
                                 capture_chan2.0,
                             ) {
-                                stream = s;
-                                stream.play().expect("Unable to play audio stream");
+                                if let Err(e) = s.play() {
+                                    ui_log(
+                                        LogCategory::Error,
+                                        &format!("{} ({e})", fl!("err-play-stream")),
+                                    );
+                                    continue;
+                                }
+                                _capture_stream = s;
+                                resumed = true;
                                 info!("Audio capture resumed.");
                                 break;
                             }
                         }
+                    }
+                    if !resumed {
+                        ui_log(
+                            LogCategory::Error,
+                            &format!(
+                                "Audio capture could not be resumed after {capture_retry_count} attempts."
+                            ),
+                        );
                     }
                 }
             }
@@ -503,7 +532,7 @@ fn sync_config(config: &Configuration) {
 }
 
 /// configure simplelog with both terminal and file sinks
-fn setup_logging(config: &Configuration, args_log_level: Option<LevelFilter>) {
+fn setup_logging(config: &Configuration, args_log_level: Option<LevelFilter>) -> Result<()> {
     let loglevel = if cfg!(debug_assertions) {
         LevelFilter::Debug
     } else {
@@ -512,6 +541,8 @@ fn setup_logging(config: &Configuration, args_log_level: Option<LevelFilter>) {
     let config_id = config.config_id.clone().unwrap_or_default();
     let logfilename = "log{}.txt".replace("{}", &config_id);
     let logfile = Path::new(&config.log_dir()).join(logfilename);
+    let logwriter = File::create(&logfile)
+        .with_context(|| format!("failed to create log file {}", logfile.display()))?;
     let mut log_config_builder = ConfigBuilder::new();
     log_config_builder.set_time_format_rfc2822();
     let _ = log_config_builder.set_time_offset_to_local(); // silently fall back to UTC on error
@@ -523,15 +554,9 @@ fn setup_logging(config: &Configuration, args_log_level: Option<LevelFilter>) {
             simplelog::TerminalMode::Stderr,
             ColorChoice::Auto,
         ),
-        WriteLogger::new(
-            loglevel,
-            log_config.clone(),
-            File::create(&logfile).unwrap_or_else(|e| {
-                eprintln!("Failed to create log file {}: {e}", logfile.display());
-                std::process::exit(1);
-            }),
-        ),
+        WriteLogger::new(loglevel, log_config.clone(), logwriter),
     ]);
+    Ok(())
 }
 
 /// select the audio output device from args or config;
@@ -724,28 +749,27 @@ fn resolve_local_addr_cli(
     ip_arg: Option<&str>,
     config: &mut Configuration,
     networks: &[String],
-) -> IpAddr {
+) -> Result<IpAddr> {
     if let Some(ip) = ip_arg
         && networks.contains(&ip.to_string())
     {
         config.last_network = Some(ip.to_string());
     }
 
-    fn get_default(config: &mut Configuration) -> IpAddr {
-        let addr = get_local_addr().unwrap_or_else(|| {
-            eprintln!("Could not obtain local network address.");
-            std::process::exit(1);
-        });
+    fn get_default(config: &mut Configuration) -> Result<IpAddr> {
+        let addr = get_local_addr().context("could not obtain the local network address")?;
         config.last_network = Some(addr.to_string());
         info!("Using network {addr}");
-        addr
+        Ok(addr)
     }
 
     let last_network = config.last_network.clone();
     if let Some(ref network) = last_network {
         if networks.contains(network) {
             info!("Using network {network}");
-            network.parse().unwrap()
+            network
+                .parse()
+                .with_context(|| format!("invalid network address {network}"))
         } else {
             get_default(config)
         }
@@ -776,35 +800,43 @@ fn build_wav_data(device: &Device, config: &Configuration) -> (SupportedStreamCo
 
 /// spawn the sample distributor thread: fans captured audio buffers out to all
 /// connected clients and the RMS monitor channel, off the real-time CPAL callback thread
-fn spawn_cli_sample_distributor(capture_rx: Receiver<AudioSamples>, rms_tx: Sender<AudioSamples>) {
+fn spawn_cli_sample_distributor(
+    capture_rx: Receiver<AudioSamples>,
+    rms_tx: Sender<AudioSamples>,
+) -> Result<()> {
     thread::Builder::new()
         .name("sample_distributor".into())
         .stack_size(THREAD_STACK)
         .spawn(move || run_sample_distributor(&capture_rx, &rms_tx))
-        .unwrap();
+        .context("unable to spawn the sample distributor thread")?;
+    Ok(())
 }
 
 /// spawn the CLI SSDP discovery thread
-fn spawn_cli_ssdp_updater(ssdp_tx: Sender<MessageType>, ssdp_interval_mins: f64) {
+fn spawn_cli_ssdp_updater(ssdp_tx: Sender<MessageType>, ssdp_interval_mins: f64) -> Result<()> {
     thread::Builder::new()
         .name("ssdp_updater".into())
         .stack_size(THREAD_STACK)
         .spawn(move || run_ssdp_updater(&ssdp_tx, ssdp_interval_mins))
-        .unwrap();
+        .context("unable to spawn the SSDP discovery thread")?;
+    Ok(())
 }
 
-/// spawn the HTTP streaming webserver thread
+/// start the HTTP streaming webserver, fails if e.g. the port is in use
 fn spawn_cli_webserver(
     local_addr: IpAddr,
     server_port: u16,
     wd: WavData,
     feedback_tx: Sender<MessageType>,
-) {
+) -> Result<()> {
+    let server =
+        bind_server(local_addr, server_port).context("unable to start the streaming server")?;
     thread::Builder::new()
         .name("swyh_rs_webserver".into())
         .stack_size(THREAD_STACK)
-        .spawn(move || run_server(&local_addr, server_port, wd, &feedback_tx))
-        .unwrap();
+        .spawn(move || run_server(server, wd, &feedback_tx))
+        .context("unable to spawn the streaming server thread")?;
+    Ok(())
 }
 
 /// spawn the SlimProto (squeezelite) UDP discovery responder thread

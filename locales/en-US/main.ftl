@@ -84,7 +84,6 @@ audio-capture-receiving = Audio capture is now receiving samples.
 audio-downmix = Downmixing { $channels }-channel input to stereo for streaming (ITU-R BS.775)
 
 # FLAC encoder
-err-flac-already-running = Flac encoder already running!
 err-flac-cant-start = Can't start FLAC encoder
 err-flac-start-error = Flac encoder start error { $error }
 flac-encoder-end = Flac encoder thread: end.

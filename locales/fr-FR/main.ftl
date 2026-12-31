@@ -83,7 +83,6 @@ err-capture-stream = Erreur { $error } lors de la capture du flux d'entrée audi
 audio-capture-receiving = La capture audio reçoit maintenant des échantillons.
 
 # FLAC encoder
-err-flac-already-running = L'encodeur Flac est déjà en cours d'exécution !
 err-flac-cant-start = Impossible de démarrer l'encodeur FLAC
 err-flac-start-error = Erreur de démarrage de l'encodeur Flac { $error }
 flac-encoder-end = Thread encodeur Flac : fin.

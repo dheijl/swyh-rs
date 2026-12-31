@@ -1,6 +1,6 @@
 //! `tiny-http`-based streaming server.
 //!
-//! [`run_server`] listens for incoming GET/HEAD requests and serves captured audio
+//! [`bind_server`] opens the listening socket, [`run_server`] listens for incoming GET/HEAD requests and serves captured audio
 //! as LPCM, WAV, RF64, or FLAC over HTTP with DLNA-compatible headers.
 //! Each accepted connection gets its own [`ChannelStream`] fed by the audio capture pipeline.
 
@@ -16,6 +16,7 @@ use crate::{
     server::query_params::StreamingParams,
     utils::ui_logger::{LogCategory, ui_log},
 };
+use anyhow::Context;
 use crossbeam_channel::{Sender, unbounded};
 use ecow::EcoString;
 use log::debug;
@@ -31,6 +32,24 @@ pub struct StreamerFeedBack {
     pub streaming_state: StreamingState,
 }
 
+/// Bind the streaming webserver to `local_addr:server_port`.
+///
+/// Separate from [`run_server`] so that the caller can do this before spawning
+/// the server thread, and knows right away if it fails (e.g. port in use).
+pub fn bind_server(local_addr: IpAddr, server_port: u16) -> anyhow::Result<Server> {
+    let server = Server::http((local_addr, server_port))
+        .map_err(anyhow::Error::from_boxed)
+        .with_context(|| format!("unable to listen on {local_addr}:{server_port}"))?;
+    ui_log(
+        LogCategory::Info,
+        &fl!(
+            "srv-listening",
+            "addr" = format!("{local_addr}:{server_port}")
+        ),
+    );
+    Ok(server)
+}
+
 /// `run_server` - run a tiny-http webserver to serve streaming requests from renderers
 ///
 /// all music is sent with the sample rate of the source in the requested audio format (lpcm/wav/rf64/flac)
@@ -38,14 +57,7 @@ pub struct StreamerFeedBack {
 /// the samples are read as f32 slices from a crossbeam channel fed by the `wave_reader`
 /// a `ChannelStream` is created for this purpose, and inserted in the array of active
 /// "clients" for the `wave_reader`
-pub fn run_server(
-    local_addr: &IpAddr,
-    server_port: u16,
-    wd: WavData,
-    feedback_tx: &Sender<MessageType>,
-) {
-    let addr = format!("{local_addr}:{server_port}");
-    ui_log(LogCategory::Info, &fl!("srv-listening", "addr" = addr));
+pub fn run_server(server: Server, wd: WavData, feedback_tx: &Sender<MessageType>) {
     // copy the values out so the read lock is released before ui_log runs
     let (bps, format) = {
         let cfg = get_config();
@@ -63,13 +75,7 @@ pub fn run_server(
             "format" = format,
         ),
     );
-    let server = Arc::new(Server::http(addr).unwrap_or_else(|e| {
-        ui_log(
-            LogCategory::Error,
-            &fl!("srv-start-error", "error" = e.to_string()),
-        );
-        panic!("Can't start server thread: {e}");
-    }));
+    let server = Arc::new(server);
     let mut handles = Vec::new();
     // always have two threads ready to serve new requests
     for _ in 0..2 {
@@ -120,7 +126,6 @@ pub fn run_server(
                 LogCategory::Error,
                 &fl!("srv-thread-error", "error" = format!("{e:?}")),
             );
-            panic!("{e:?}");
         });
     }
 }
@@ -455,5 +460,26 @@ fn range_not_satisfiable(streaming_ctx: &StreamingContext, rq: Request) {
                 "error" = e.to_string()
             ),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::{Ipv4Addr, TcpListener};
+
+    #[test]
+    fn bind_server_reports_port_in_use() {
+        let addr = IpAddr::V4(Ipv4Addr::LOCALHOST);
+        let blocker = TcpListener::bind((addr, 0)).unwrap();
+        let port = blocker.local_addr().unwrap().port();
+        let Err(e) = bind_server(addr, port) else {
+            panic!("expected an error, the port is in use");
+        };
+        assert!(e.to_string().contains(&port.to_string()), "{e:#}");
+        // the cause must be included, compare with what the OS reports
+        let cause = TcpListener::bind((addr, port)).unwrap_err();
+        assert_eq!(cause.kind(), io::ErrorKind::AddrInUse);
+        assert!(format!("{e:#}").contains(&cause.to_string()), "{e:#}");
     }
 }

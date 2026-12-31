@@ -27,7 +27,6 @@ const NOISE_PERIOD_MS: u64 = 250; // milliseconds
 
 /// the flacwriter receives the data from the encoder
 /// and writes them to the flac output channel
-#[derive(Clone)]
 pub(crate) struct FlacWriter {
     flac_out: Sender<Vec<u8>>,
 }
@@ -60,126 +59,122 @@ impl Write for FlacWriter {
 /// to the samples_in channel for encoding
 #[derive(Clone)]
 pub(crate) struct FlacChannel {
-    samples_rcvr: Receiver<AudioSamples>,
+    /// The encoded data. The encoder thread owns the only `Sender`, so this
+    /// disconnects when the encoder ends for whatever reason, and a reader is
+    /// never left waiting for data that will not come.
     pub(crate) flac_in: Receiver<Vec<u8>>,
     active: Arc<AtomicBool>,
-    writer: FlacWriter,
-    sample_rate: u32,
-    bits_per_sample: BitDepth,
-    channels: u16,
-    use_dither: Dither,
 }
 
 impl FlacChannel {
+    /// Start encoding the samples from `samples_rdr` in a separate thread.
+    /// If the encoder can't be started this is logged, and `flac_in` is disconnected.
     #[must_use]
-    pub(crate) fn new(
-        samples_chan: Receiver<AudioSamples>,
+    pub(crate) fn start(
+        samples_rdr: Receiver<AudioSamples>,
         sample_rate: u32,
         bits_per_sample: BitDepth,
         channels: u16,
         use_dither: Dither,
     ) -> FlacChannel {
         let (flac_out, flac_in): (Sender<Vec<u8>>, Receiver<Vec<u8>>) = unbounded();
-        FlacChannel {
-            samples_rcvr: samples_chan,
-            flac_in,
-            active: Arc::new(AtomicBool::new(false)),
-            writer: FlacWriter::new(flac_out),
-            sample_rate,
-            bits_per_sample,
-            channels,
-            use_dither,
-        }
-    }
-
-    pub(crate) fn run(&self) {
-        // copy instance data for thread
-        if self.active.load(Relaxed) {
-            let msg = fl!("err-flac-already-running");
-            ui_log(LogCategory::Error, &msg);
-            panic!("{msg}");
-        }
-        let samples_rdr = self.samples_rcvr.clone();
-        let mut writer = self.writer.clone();
-        let ch = self.channels;
-        let bd = self.bits_per_sample;
-        let sr = self.sample_rate;
-        let use_dither = self.use_dither;
-        let l_active = self.active.clone();
-        // fire up thread
-        self.active.store(true, Relaxed);
-        let _thr = std::thread::Builder::new()
+        let active = Arc::new(AtomicBool::new(true));
+        let l_active = active.clone();
+        let spawned = std::thread::Builder::new()
             .name("flac_encoder".into())
             .stack_size(THREAD_STACK)
             .spawn(move || {
-                // we're running, setup the encoder
-                let mut outw = WriteWrapper(&mut writer);
-                let mut enc = FlacEncoder::new()
-                    .unwrap_or_else(|| {
-                        let msg = fl!("err-flac-cant-start");
-                        ui_log(LogCategory::Error, &msg);
-                        panic!("{msg}");
-                    })
-                    .channels(ch as u32)
-                    .bits_per_sample(bd as u32)
-                    .sample_rate(sr)
-                    .compression_level(1)
-                    .set_limit_min_bitrate(true)
-                    .init_write(&mut outw)
-                    .unwrap_or_else(|e| {
-                        let msg = fl!("err-flac-start-error", "error" = format!("{e:?}"));
-                        ui_log(LogCategory::Error, &msg);
-                        panic!("{msg}");
-                    });
-                // create the random generator for the white noise
-                let mut rng = fastrand::Rng::with_seed(79);
-                // init NOISE feature and preallocate the noise buffer
-                const DIVISOR: u64 = 1000 / NOISE_PERIOD_MS;
-                let noise_bufsize = ((sr * u32::from(ch)) / DIVISOR as u32) as usize;
-                let mut noise_buf: Vec<i32> = vec![0; noise_bufsize];
-                // read and FLAC encode samples
-                let mut time_out = Duration::from_millis(NOISE_PERIOD_MS);
-                let mut i32_samples = Vec::<i32>::with_capacity(16384);
-                while l_active.load(Relaxed) {
-                    if let Ok(f32_samples) = samples_rdr.recv_timeout(time_out) {
-                        time_out = Duration::from_millis(NOISE_PERIOD_MS);
-                        samples_to_i32(&f32_samples, &mut i32_samples, bd, use_dither);
-                        if enc
-                            .process_interleaved(
-                                &i32_samples,
-                                (i32_samples.len() / ch as usize) as u32,
-                            )
-                            .is_err()
-                        {
-                            ui_log(LogCategory::Warning, &fl!("flac-encoder-end"));
-                            break;
-                        }
-                    } else if l_active.load(Relaxed) {
-                        time_out = Duration::from_millis(NOISE_PERIOD_MS * 2);
-                        // if no samples for a certain time: send very faint near silence bursts
-                        fill_noise_buffer(&mut rng, &mut noise_buf);
-                        if enc
-                            .process_interleaved(&noise_buf, (noise_buf.len() / ch as usize) as u32)
-                            .is_err()
-                        {
-                            ui_log(LogCategory::Warning, &fl!("flac-encoder-silence-end"));
-                            break;
-                        }
-                    }
-                }
-                let _ = enc.finish(); // thread stopped, for whatever reason
+                run_encoder(
+                    &samples_rdr,
+                    FlacWriter::new(flac_out),
+                    &l_active,
+                    sample_rate,
+                    bits_per_sample,
+                    channels,
+                    use_dither,
+                );
                 ui_log(LogCategory::Info, &fl!("flac-encoder-exit"));
-            })
-            .unwrap_or_else(|e| {
-                let msg = fl!("err-flac-spawn", "error" = format!("{e:?}"));
-                ui_log(LogCategory::Error, &msg);
-                panic!("{msg}");
             });
+        if let Err(e) = spawned {
+            ui_log(
+                LogCategory::Error,
+                &fl!("err-flac-spawn", "error" = format!("{e:?}")),
+            );
+        }
+        FlacChannel { flac_in, active }
     }
 
     pub(crate) fn stop(&self) {
         self.active.store(false, Relaxed);
     }
+}
+
+/// The encoder thread: encode samples until `active` is cleared or an error occurs.
+fn run_encoder(
+    samples_rdr: &Receiver<AudioSamples>,
+    mut writer: FlacWriter,
+    active: &AtomicBool,
+    sr: u32,
+    bd: BitDepth,
+    ch: u16,
+    use_dither: Dither,
+) {
+    let mut outw = WriteWrapper(&mut writer);
+    let Some(enc) = FlacEncoder::new() else {
+        ui_log(LogCategory::Error, &fl!("err-flac-cant-start"));
+        return;
+    };
+    let mut enc = match enc
+        .channels(ch as u32)
+        .bits_per_sample(bd as u32)
+        .sample_rate(sr)
+        .compression_level(1)
+        .set_limit_min_bitrate(true)
+        .init_write(&mut outw)
+    {
+        Ok(enc) => enc,
+        Err(e) => {
+            ui_log(
+                LogCategory::Error,
+                &fl!("err-flac-start-error", "error" = format!("{e:?}")),
+            );
+            return;
+        }
+    };
+    // create the random generator for the white noise
+    let mut rng = fastrand::Rng::with_seed(79);
+    // init NOISE feature and preallocate the noise buffer
+    const DIVISOR: u64 = 1000 / NOISE_PERIOD_MS;
+    let noise_bufsize = ((sr * u32::from(ch)) / DIVISOR as u32) as usize;
+    let mut noise_buf: Vec<i32> = vec![0; noise_bufsize];
+    // read and FLAC encode samples
+    let mut time_out = Duration::from_millis(NOISE_PERIOD_MS);
+    let mut i32_samples = Vec::<i32>::with_capacity(16384);
+    while active.load(Relaxed) {
+        if let Ok(f32_samples) = samples_rdr.recv_timeout(time_out) {
+            time_out = Duration::from_millis(NOISE_PERIOD_MS);
+            samples_to_i32(&f32_samples, &mut i32_samples, bd, use_dither);
+            if enc
+                .process_interleaved(&i32_samples, (i32_samples.len() / ch as usize) as u32)
+                .is_err()
+            {
+                ui_log(LogCategory::Warning, &fl!("flac-encoder-end"));
+                break;
+            }
+        } else if active.load(Relaxed) {
+            time_out = Duration::from_millis(NOISE_PERIOD_MS * 2);
+            // if no samples for a certain time: send very faint near silence bursts
+            fill_noise_buffer(&mut rng, &mut noise_buf);
+            if enc
+                .process_interleaved(&noise_buf, (noise_buf.len() / ch as usize) as u32)
+                .is_err()
+            {
+                ui_log(LogCategory::Warning, &fl!("flac-encoder-silence-end"));
+                break;
+            }
+        }
+    }
+    let _ = enc.finish(); // thread stopped, for whatever reason
 }
 
 /// Lowest noise sample value (inclusive), in LSB of the output bit depth.
@@ -210,6 +205,37 @@ mod tests {
         let mut buf = vec![0; 48_000 * 2 / 4];
         fill_noise_buffer(rng, &mut buf);
         buf
+    }
+
+    /// receive encoded data until the encoder disconnects, `false` if it never does
+    fn drains_and_disconnects(flac: &FlacChannel) -> bool {
+        use crossbeam_channel::RecvTimeoutError::{Disconnected, Timeout};
+        loop {
+            match flac.flac_in.recv_timeout(Duration::from_secs(5)) {
+                Ok(_) => {}
+                Err(Disconnected) => return true,
+                Err(Timeout) => return false,
+            }
+        }
+    }
+
+    #[test]
+    fn reader_is_disconnected_when_encoder_cannot_start() {
+        let (_tx, rx) = unbounded();
+        // far above the maximum sample rate, so rejected by the encoder
+        let flac = FlacChannel::start(rx, u32::MAX, BitDepth::Bits16, 2, Dither::NoDither);
+        assert!(drains_and_disconnects(&flac));
+    }
+
+    #[test]
+    fn encoder_produces_flac_and_disconnects_when_stopped() {
+        let (tx, rx) = unbounded();
+        let flac = FlacChannel::start(rx, 48_000, BitDepth::Bits16, 2, Dither::NoDither);
+        tx.send(AudioSamples::from(vec![0.1f32; 48_000])).unwrap();
+        let first = flac.flac_in.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(first.starts_with(b"fLaC"), "{first:02x?}");
+        flac.stop();
+        assert!(drains_and_disconnects(&flac));
     }
 
     #[test]

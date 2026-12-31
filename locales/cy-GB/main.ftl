@@ -84,7 +84,6 @@ audio-capture-receiving = Mae cipio sain bellach yn derbyn samplau.
 audio-downmix = Yn cymysgu mewnbwn { $channels } sianel i stereo ar gyfer ffrydio (ITU-R BS.775)
 
 # FLAC encoder
-err-flac-already-running = Mae'r amgodiwr FLAC eisoes yn rhedeg!
 err-flac-cant-start = Methu cychwyn yr amgodiwr FLAC
 err-flac-start-error = Gwall wrth gychwyn yr amgodiwr FLAC: { $error }
 flac-encoder-end = Edefyn amgodiwr FLAC: diwedd.

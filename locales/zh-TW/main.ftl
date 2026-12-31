@@ -84,7 +84,6 @@ audio-capture-receiving = 音訊擷取已開始收到取樣資料。
 audio-downmix = 正在將 { $channels } 聲道輸入降混為立體聲以供串流（ITU-R BS.775）
 
 # FLAC encoder
-err-flac-already-running = FLAC 編碼器已在執行中！
 err-flac-cant-start = 無法啟動 FLAC 編碼器
 err-flac-start-error = FLAC 編碼器啟動錯誤 { $error }
 flac-encoder-end = FLAC 編碼器執行緒：結束。

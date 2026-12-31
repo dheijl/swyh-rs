@@ -7,6 +7,10 @@
   - bugfix: the documented `--config_id` option was ignored when selecting the config file (only `-c` and `--configuration` worked), and options in the form `--option=value` prevented the config from being loaded.
   - bugfix: an unusable config file (e.g. a typo after editing it) is now saved as `<configfile>.bad` before it is replaced with the default settings.
   - better error logging: show the cause of SSDP socket and SlimProto startup errors, and log failures to save the config. Added with the assistance of Claude.
+  - CLI: startup failures now exit with a clear error message instead of a panic or `Error: -2`. This includes the streaming server port being in use, which previously left the CLI running without a server. A dry run (`-n`) no longer starts the server.
+  - GUI: keep running if the network interfaces can't be enumerated, the server port is in use (now logged with the cause), or the restart after a config change fails.
+  - when audio capture can't be resumed after losing the audio device, this is now logged. The CLI also retries if the new capture stream fails to start, instead of panicking.
+  - bugfix: a FLAC encoder failure left the HTTP connection to the renderer hanging forever, the stream is now ended. Added with the assistance of Claude.
   - refactor(streaming): replace stream size tuple consts with BodySize struct
   - refactor(audio): simplify tpdf dithering
   - add ZH-TW translation (PR #315 by @skydreamer0)

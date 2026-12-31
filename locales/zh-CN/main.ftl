@@ -83,7 +83,6 @@ err-capture-stream = 捕获音频输入流时出错 { $error }
 audio-capture-receiving = 音频捕获现在正在接收采样。
 
 # FLAC encoder
-err-flac-already-running = FLAC 编码器已在运行！
 err-flac-cant-start = 无法启动 FLAC 编码器
 err-flac-start-error = FLAC 编码器启动错误 { $error }
 flac-encoder-end = FLAC 编码器线程：结束。

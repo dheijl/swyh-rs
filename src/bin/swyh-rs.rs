@@ -300,9 +300,11 @@ fn main() {
                             LogCategory::Error,
                             &format!("Failed to start playing on {}: {e}", outcome.remote_addr),
                         );
+                        // a slow renderer may already be streaming when the request times out
                         // check for ambiguous/absent UPnP match — see `find_matching_upnp_renderer`.
-                        if let Some(renderer) =
-                            find_matching_upnp_renderer(&get_renderers(), &outcome.remote_addr)
+                        if !is_upnp_streaming(&outcome.remote_addr)
+                            && let Some(renderer) =
+                                find_matching_upnp_renderer(&get_renderers(), &outcome.remote_addr)
                         {
                             renderer.playing.store(false, Ordering::Relaxed);
                             if let Some(mut button) = renderer.rend_ui.button.clone() {
@@ -665,6 +667,13 @@ fn spawn_webserver(
     }
 }
 
+/// is the UPnP renderer at `remote_ip` currently connected to the streaming server?
+fn is_upnp_streaming(remote_ip: &str) -> bool {
+    get_clients()
+        .values()
+        .any(|chanstrm| chanstrm.remote_ip == remote_ip && !chanstrm.is_slim)
+}
+
 /// handle a `PlayerMessage` from the streaming server:
 /// update the renderer button state and auto-resume if configured
 fn handle_player_message(
@@ -695,10 +704,7 @@ fn handle_player_message(
         StreamingState::Ended => {
             // check if the renderer has actually not started streaming again
             // as this can happen with Bubble/Nest Audio OpenHome
-            let still_streaming = get_clients().values().any(|chanstrm| {
-                chanstrm.remote_ip == streamer_feedback.remote_ip && !chanstrm.is_slim
-            });
-            if still_streaming {
+            if is_upnp_streaming(&streamer_feedback.remote_ip) {
                 button.set(true);
                 renderer.playing.store(true, Ordering::Relaxed);
             } else {

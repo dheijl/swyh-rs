@@ -315,12 +315,15 @@ fn run() -> Result<()> {
                 {
                     player.set_volume(vol.into());
                 }
-                let _ = player.play(local_addr, streaminfo);
-                let pl_name = &player.dev_url;
-                ui_log(
-                    LogCategory::Info,
-                    &fl!("status-playing-to", "name" = pl_name),
-                );
+                if play_logged(&mut player, local_addr, streaminfo) {
+                    let pl_name = &player.dev_url;
+                    ui_log(
+                        LogCategory::Info,
+                        &fl!("status-playing-to", "name" = pl_name),
+                    );
+                }
+                // also if it failed: a slow renderer may still start streaming,
+                // and must then be stopped at shutdown
                 playing.push(player);
             }
         }
@@ -446,7 +449,7 @@ fn run() -> Result<()> {
                                 .find(|r| r.controller.remote_addr == streamer_feedback.remote_ip)
                                 .cloned();
                             if let Some(mut r) = renderer {
-                                let _ = r.play(local_addr, streaminfo);
+                                play_logged(&mut r, local_addr, streaminfo);
                             }
                         }
                     }
@@ -520,6 +523,21 @@ fn run() -> Result<()> {
         }
         thread::sleep(Duration::from_millis(100));
     }
+}
+
+/// start playing on `renderer`; a failure is logged and returns `false`
+fn play_logged(renderer: &mut Renderer, local_addr: IpAddr, streaminfo: StreamInfo) -> bool {
+    let result = renderer.play(local_addr, streaminfo);
+    if let Err(ref e) = result {
+        ui_log(
+            LogCategory::Error,
+            &format!(
+                "Failed to start playing on {}: {e:#}",
+                renderer.controller.remote_addr
+            ),
+        );
+    }
+    result.is_ok()
 }
 
 /// update config file en sync in-memory shared config

@@ -4,10 +4,14 @@
 //! `--format`, `--bits`, `--player`, `--serve_only`, etc.
 
 #![cfg(feature = "cli")]
-use std::net::IpAddr;
+use std::{
+    ffi::{OsStr, OsString},
+    net::IpAddr,
+    str::ParseBoolError,
+};
 
 use lexopt::{
-    Arg::{Long, Short},
+    Arg::{Long, Short, Value},
     Parser, ValueExt,
 };
 use log::LevelFilter;
@@ -96,7 +100,7 @@ Recognized options:
             let arg = match argparser.next() {
                 Ok(Some(arg)) => arg,
                 Ok(None) => break,
-                // e.g. a value given to an unknown option: --unknown=value
+                // a value given to an option that doesn't take one: --help=value
                 Err(e) => {
                     errors.push(format!("{e}."));
                     continue;
@@ -111,15 +115,15 @@ Recognized options:
                 }
                 // handled in Configuration::read_config(), just skip the value here
                 Short('C') | Long("configfile") => {
-                    let _ = argparser.value();
+                    let _ = required_value(&mut argparser, &mut errors);
                 }
                 Short('c') | Long("config_id" | "configuration") => {
-                    if let Ok(id) = argparser.value() {
+                    if let Some(id) = required_value(&mut argparser, &mut errors) {
                         self.config_id = Some(id.string().unwrap_or_default());
                     };
                 }
                 Short('p') | Long("server_port") => {
-                    if let Ok(port) = argparser.value() {
+                    if let Some(port) = required_value(&mut argparser, &mut errors) {
                         match port.parse() {
                             Ok(p) => self.server_port = Some(p),
                             Err(x) => errors.push(format!("Invalid server port: {x}.")),
@@ -142,7 +146,7 @@ Recognized options:
                     }
                 }
                 Short('s') | Long("sound_source") => {
-                    if let Ok(ssi) = argparser.value() {
+                    if let Some(ssi) = required_value(&mut argparser, &mut errors) {
                         // numeric = the index, otherwise the name
                         let ss_idx_or_nm = ssi.to_str();
                         if let Some(si) = ss_idx_or_nm {
@@ -158,7 +162,7 @@ Recognized options:
                     }
                 }
                 Short('l') | Long("log_level") => {
-                    if let Ok(level) = argparser.value() {
+                    if let Some(level) = required_value(&mut argparser, &mut errors) {
                         let loglevel = level.string().unwrap_or_default();
                         match loglevel.to_ascii_uppercase().as_str() {
                             "INFO" => self.log_level = Some(LevelFilter::Info),
@@ -168,7 +172,7 @@ Recognized options:
                     }
                 }
                 Short('i') | Long("ssdp_interval") => {
-                    if let Ok(interval) = argparser.value() {
+                    if let Some(interval) = required_value(&mut argparser, &mut errors) {
                         match interval.parse() {
                             Ok(v) => self.ssdp_interval_mins = Some(v),
                             Err(x) => errors.push(format!("Invalid SSDP interval: {x}.")),
@@ -176,7 +180,7 @@ Recognized options:
                     }
                 }
                 Short('b') | Long("bits" | "bits_per_sample") => {
-                    if let Ok(bps) = argparser.value() {
+                    if let Some(bps) = required_value(&mut argparser, &mut errors) {
                         match bps.parse::<u16>() {
                             Ok(n @ (16 | 24)) => self.bits_per_sample = Some(n),
                             Ok(n) => errors.push(format!("Invalid bps (16/24): {n}.")),
@@ -185,7 +189,7 @@ Recognized options:
                     }
                 }
                 Short('f') | Long("format") => {
-                    if let Ok(fmt) = argparser.value() {
+                    if let Some(fmt) = required_value(&mut argparser, &mut errors) {
                         let streaming_format = fmt.string().unwrap_or_default();
                         let (format, streamsize) = streaming_format
                             .split_once('+')
@@ -230,7 +234,7 @@ Recognized options:
                     }
                 }
                 Short('o') | Long("player_ip" | "player") => {
-                    if let Ok(player) = argparser.value() {
+                    if let Some(player) = required_value(&mut argparser, &mut errors) {
                         let output = player.string().unwrap_or_default();
                         let active_players = output
                             .split(',')
@@ -241,7 +245,7 @@ Recognized options:
                     }
                 }
                 Short('e') | Long("ip_address") => {
-                    if let Ok(ip) = argparser.value() {
+                    if let Some(ip) = required_value(&mut argparser, &mut errors) {
                         let ip = ip.string().unwrap_or_default();
                         if let Ok(_addr) = ip.parse::<IpAddr>() {
                             self.ip_address = Some(ip);
@@ -251,20 +255,22 @@ Recognized options:
                     }
                 }
                 Short('S') | Long("inject_silence") => {
-                    if let Ok(inject) = argparser.value() {
+                    if let Some(inject) = required_value(&mut argparser, &mut errors) {
                         match inject.string().unwrap_or_default().sanitize_bool().parse() {
                             Ok(v) => self.inject_silence = Some(v),
                             Err(x) => errors.push(format!("Invalid inject silence flag: {x}.")),
                         }
-                    } else {
-                        errors.push("Cannot parse Inject Silence: missing value.".to_string());
                     }
                 }
                 Short('x') | Long("serve_only") => {
-                    self.serve_only = Some(true);
+                    let is_long = matches!(arg, Long(_));
+                    match optional_bool(&mut argparser, is_long) {
+                        Ok(v) => self.serve_only = Some(v.unwrap_or(true)),
+                        Err(x) => errors.push(format!("Invalid serve_only flag: {x}.")),
+                    }
                 }
                 Short('v') | Long("volume") => {
-                    if let Ok(vol) = argparser.value() {
+                    if let Some(vol) = required_value(&mut argparser, &mut errors) {
                         match vol.parse::<u8>() {
                             Ok(v) if v <= 100 => self.volume = Some(v),
                             Ok(v) => errors.push(format!("Invalid volume (0-100): {v}.")),
@@ -273,7 +279,7 @@ Recognized options:
                     }
                 }
                 Short('u') | Long("upfront_buffer") => {
-                    if let Ok(buffer) = argparser.value() {
+                    if let Some(buffer) = required_value(&mut argparser, &mut errors) {
                         match buffer.parse::<u32>() {
                             Ok(b) => self.upfront_buffer = Some(b),
                             Err(x) => errors.push(format!("Invalid upfront buffer msec: {x}.")),
@@ -281,7 +287,7 @@ Recognized options:
                     }
                 }
                 Short('D') | Long("latency_reduction") => {
-                    if let Ok(v) = argparser.value() {
+                    if let Some(v) = required_value(&mut argparser, &mut errors) {
                         let value = v.string().unwrap_or_default();
                         match value.split_once(',') {
                             Some((delay, drop)) => {
@@ -305,7 +311,7 @@ Recognized options:
                     }
                 }
                 Short('L') | Long("language") => {
-                    if let Ok(lang) = argparser.value() {
+                    if let Some(lang) = required_value(&mut argparser, &mut errors) {
                         let lang = lang.string().unwrap_or_default();
                         let available = crate::utils::i18n::available_languages();
                         if available.contains(&lang) {
@@ -318,7 +324,7 @@ Recognized options:
                     }
                 }
                 Short('R') | Long("sample_rate") => {
-                    if let Ok(rate) = argparser.value() {
+                    if let Some(rate) = required_value(&mut argparser, &mut errors) {
                         match rate.parse::<u32>() {
                             Ok(n) if SAMPLE_RATES.contains(&n) => self.sample_rate = Some(n),
                             Ok(n) => {
@@ -334,7 +340,7 @@ Recognized options:
                     }
                 }
                 Short('B') | Long("capture_buffer") => {
-                    if let Ok(ms) = argparser.value() {
+                    if let Some(ms) = required_value(&mut argparser, &mut errors) {
                         match ms.parse::<u32>() {
                             Ok(n) if CAPTURE_BUFFER_MS.contains(&n) => {
                                 self.capture_buffer_ms = Some(n)
@@ -371,7 +377,13 @@ Recognized options:
                         self.enable_slimproto = Some(true);
                     }
                 }
-                _ => (),
+                // a stray value is ignored
+                Value(_) => (),
+                unknown => {
+                    errors.push(format!("{}.", unknown.unexpected()));
+                    // skip an attached value (--unknown=value), it's the same mistake
+                    let _ = argparser.optional_value();
+                }
             }
         }
         if errors.is_empty() {
@@ -379,6 +391,35 @@ Recognized options:
         } else {
             Err(errors)
         }
+    }
+}
+
+/// The value of an option that must have one, `None` (and an error) if it is missing.
+fn required_value(argparser: &mut Parser, errors: &mut Vec<String>) -> Option<OsString> {
+    argparser
+        .value()
+        .inspect_err(|e| errors.push(format!("{e}.")))
+        .ok()
+}
+
+/// The value of a flag that may be followed by a bool, `None` if it isn't.
+///
+/// Unlike `Parser::value()` this never swallows the next option (`-x -n`) or
+/// the rest of a group of short options (`-xn`).
+fn optional_bool(argparser: &mut Parser, is_long: bool) -> Result<Option<bool>, ParseBoolError> {
+    fn parse_bool(value: &OsStr) -> Result<bool, ParseBoolError> {
+        value.to_string_lossy().as_ref().sanitize_bool().parse()
+    }
+    if let Some(mut next_args) = argparser.try_raw_args() {
+        // a separate argument: only use it if it is a bool
+        let value = next_args.next_if(|v| parse_bool(v).is_ok());
+        value.map(|v| parse_bool(&v)).transpose()
+    } else if is_long {
+        // --option=value
+        let value = argparser.optional_value();
+        value.map(|v| parse_bool(&v)).transpose()
+    } else {
+        Ok(None)
     }
 }
 
@@ -919,6 +960,102 @@ mod tests {
         let errs = parse(&["prog", "--sevrer_port=5901"]).unwrap_err();
         assert_eq!(errs.len(), 1, "{errs:?}");
         assert!(errs[0].contains("--sevrer_port"), "{errs:?}");
+    }
+
+    #[test]
+    fn unknown_option_is_an_error() {
+        for args in [
+            &["prog", "--sevrer_port", "5901"][..],
+            &["prog", "--sevrer_port"],
+            &["prog", "-z", "5901"],
+        ] {
+            let errs = parse(args).unwrap_err();
+            assert_eq!(errs.len(), 1, "{errs:?}");
+            assert!(errs[0].contains(args[1]), "{errs:?}");
+        }
+    }
+
+    #[test]
+    fn stray_value_is_ignored() {
+        let a = parse(&["prog", "stray", "-n"]).unwrap();
+        assert_eq!(a.dry_run, Some(true));
+    }
+
+    #[test]
+    fn serve_only_accepts_an_optional_bool() {
+        for (args, expected) in [
+            (&["prog", "-x", "-n"][..], true),
+            (&["prog", "-xn"], true),
+            (&["prog", "-n", "-x"], true),
+            (&["prog", "-x", "true", "-n"], true),
+            (&["prog", "-x", "false", "-n"], false),
+            (&["prog", "-nx", "no"], false),
+            (&["prog", "--serve_only", "-n"], true),
+            (&["prog", "--serve_only", "0", "-n"], false),
+            (&["prog", "--serve_only=false", "-n"], false),
+            (&["prog", "--serve_only=yes", "-n"], true),
+        ] {
+            let a = parse(args).unwrap();
+            assert_eq!(a.serve_only, Some(expected), "{args:?}");
+            // the next option must not be swallowed
+            assert_eq!(a.dry_run, Some(true), "{args:?}");
+        }
+        assert!(parse(&["prog", "--serve_only=garbage"]).is_err());
+    }
+
+    #[test]
+    fn missing_value_is_an_error() {
+        for option in [
+            "-C", "-c", "-p", "-s", "-l", "-i", "-b", "-f", "-o", "-e", "-S", "-v", "-u", "-D",
+            "-L", "-R", "-B",
+        ] {
+            let errs = parse(&["prog", "-n", option]).unwrap_err();
+            assert_eq!(errs.len(), 1, "{option}: {errs:?}");
+            assert!(errs[0].contains("missing argument"), "{option}: {errs:?}");
+            assert!(errs[0].contains(option), "{option}: {errs:?}");
+        }
+        // these don't need a value
+        for option in ["-h", "-n", "-x", "-r", "-d", "-P"] {
+            assert!(parse(&["prog", option]).is_ok(), "{option}");
+        }
+    }
+
+    #[test]
+    fn all_options_in_usage_are_known() {
+        for (short, long) in [
+            ("-h", "--help"),
+            ("-n", "--no_run"),
+            ("-C", "--configfile"),
+            ("-c", "--config_id"),
+            ("-p", "--server_port"),
+            ("-r", "--auto_resume"),
+            ("-s", "--sound_source"),
+            ("-l", "--log_level"),
+            ("-i", "--ssdp_interval"),
+            ("-b", "--bits"),
+            ("-f", "--format"),
+            ("-o", "--player_ip"),
+            ("-e", "--ip_address"),
+            ("-S", "--inject_silence"),
+            ("-x", "--serve_only"),
+            ("-v", "--volume"),
+            ("-u", "--upfront_buffer"),
+            ("-D", "--latency_reduction"),
+            ("-L", "--language"),
+            ("-R", "--sample_rate"),
+            ("-d", "--dither"),
+            ("-B", "--capture_buffer"),
+            ("-P", "--slimproto"),
+        ] {
+            for option in [short, long] {
+                // a missing value may be an error, but the option must be known
+                let errs = parse(&["prog", option]).err().unwrap_or_default();
+                assert!(
+                    !errs.iter().any(|e| e.contains("invalid option")),
+                    "{option}: {errs:?}"
+                );
+            }
+        }
     }
 
     #[test]

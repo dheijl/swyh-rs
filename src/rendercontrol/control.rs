@@ -13,6 +13,7 @@ use crate::{
     globals::statics::{APP_VERSION, THREAD_STACK, get_msgchannel},
     utils::ui_logger::{LogCategory, ui_log},
 };
+use anyhow::{Context as _, bail};
 use ecow::{EcoString, eco_format};
 use figura::{Context, Template, Value};
 #[cfg(feature = "gui")]
@@ -181,9 +182,6 @@ xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\">\
 </s:Body>\
 </s:Envelope>";
 
-/// Bad XML template error
-static BAD_TEMPL: &str = "Error parsing/formatting XML template.";
-
 /// Compiled figura templates, shared across threads.
 /// `Template` is `Send + Sync` as of figura 3.0, so these can live in one
 /// process-wide static instead of being recompiled per thread-local.
@@ -222,7 +220,14 @@ static TEMPLATES: LazyLock<CompiledTemplates> = LazyLock::new(|| {
 ///
 /// Free function (not a `Renderer`/`Controller` method) since it only ever
 /// needs the `ureq::Agent`, and both types need to call it.
-fn soap_request(agent: &ureq::Agent, url: &str, soap_action: &str, body: &str) -> Option<String> {
+///
+/// Errors are logged here, so a caller that doesn't care can just ignore them.
+fn soap_request(
+    agent: &ureq::Agent,
+    url: &str,
+    soap_action: &str,
+    body: &str,
+) -> Result<String, ureq::Error> {
     debug!("url: {url},\r\n=>SOAP Action: {soap_action},\r\n=>SOAP xml: \r\n{body}");
     match agent
         .post(url)
@@ -240,12 +245,30 @@ fn soap_request(agent: &ureq::Agent, url: &str, soap_action: &str, body: &str) -
                 .read_to_string()
                 .unwrap_or_default();
             debug!("<=SOAP response: {xml}\r\n");
-            Some(xml)
+            Ok(xml)
         }
         Err(e) => {
             error!("<= SOAP POST error: {e}\r\n");
-            None
+            Err(e)
         }
+    }
+}
+
+/// Fail only if the renderer could not be reached or did not respond.
+///
+/// If it did respond, even with an HTTP error status or with a malformed
+/// response, it may still start playing, so that is not considered a failure
+/// (`soap_request` has already logged it).
+fn check_reached(response: Result<String, ureq::Error>, request: &str) -> anyhow::Result<()> {
+    match response {
+        Err(
+            e @ (ureq::Error::Io(_)
+            | ureq::Error::Timeout(_)
+            | ureq::Error::HostNotFound
+            | ureq::Error::ConnectionFailed
+            | ureq::Error::BadUri(_)),
+        ) => Err(e).with_context(|| format!("{request} request failed")),
+        _ => Ok(()),
     }
 }
 
@@ -381,7 +404,7 @@ impl Renderer {
     /// Runs synchronously on the calling thread and blocks on the SOAP
     /// round-trips; use [`Renderer::spawn_play`] to run this off the caller's
     /// thread (e.g. the FLTK UI thread) instead.
-    pub fn play(&mut self, local_addr: IpAddr, streaminfo: StreamInfo) -> Result<(), &'static str> {
+    pub fn play(&mut self, local_addr: IpAddr, streaminfo: StreamInfo) -> anyhow::Result<()> {
         self.controller.play(local_addr, streaminfo)
     }
 
@@ -425,7 +448,7 @@ impl Renderer {
                     .0
                     .send(MessageType::PlayResult(PlayOutcome {
                         remote_addr: handler.remote_addr.clone(),
-                        result,
+                        result: result.map_err(|e| format!("{e:#}")),
                     }));
                 #[cfg(feature = "gui")]
                 app::awake();
@@ -486,7 +509,8 @@ impl Renderer {
 #[derive(Debug, Clone)]
 pub struct PlayOutcome {
     pub remote_addr: EcoString,
-    pub result: Result<(), &'static str>,
+    /// the error is already formatted, as `anyhow::Error` can't be cloned
+    pub result: Result<(), String>,
 }
 
 /// [`Controller`]'s `impl` block: `Renderer::play`/`Renderer::stop_play`/
@@ -497,14 +521,10 @@ pub struct PlayOutcome {
 /// play/stop/volume logic for both the synchronous and backgrounded paths.
 impl Controller {
     /// play - start play on this renderer, using Openhome if present, else `AvTransport` (if present)
-    fn play(&self, local_addr: IpAddr, streaminfo: StreamInfo) -> Result<(), &'static str> {
+    fn play(&self, local_addr: IpAddr, streaminfo: StreamInfo) -> anyhow::Result<()> {
         // do we support this protocol?
         if !self.supported_protocols.is_valid() {
-            ui_log(
-                LogCategory::Error,
-                "play: no supported renderer protocol found",
-            );
-            return Err("Invalid UPNP/DLNA protocol");
+            bail!("no supported renderer protocol found");
         }
         // build the hashmap with the formatting vars for the OH and AV play templates
         let mut fmt_vars = Context::default();
@@ -525,23 +545,12 @@ impl Controller {
                 BitDepth::Bits24 => TEMPLATES.l24_prot.format(&fmt_vars),
             },
         };
-        let Ok(didl_prot) = didl_tmpl.inspect_err(|e| {
-            ui_log(
-                LogCategory::Error,
-                &format!("Error {e} formatting DIDL template."),
-            );
-        }) else {
-            return Err(BAD_TEMPL);
-        };
+        let didl_prot = didl_tmpl.context("error formatting the DIDL protocol info")?;
         fmt_vars.insert("didl_prot_info", Value::owned_str(didl_prot));
-        let Ok(formatted_didl) = TEMPLATES.didl.format(&fmt_vars).inspect_err(|e| {
-            ui_log(
-                LogCategory::Error,
-                &format!("Error {e} formatting didl_data xml"),
-            );
-        }) else {
-            return Err(BAD_TEMPL);
-        };
+        let formatted_didl = TEMPLATES
+            .didl
+            .format(&fmt_vars)
+            .context("error formatting the DIDL data")?;
         fmt_vars.insert("didl_data", Value::owned_str(formatted_didl));
         // now send the start playing commands
         if self.supported_protocols.openhome {
@@ -573,7 +582,7 @@ impl Controller {
     ///
     /// the renderer will then try to get the audio from our built-in webserver
     /// at http://{_`my_ip`_}:`{server_port}/stream/swyh.wav`
-    fn oh_play(&self, fmt_vars: &Context) -> Result<(), &'static str> {
+    fn oh_play(&self, fmt_vars: &Context) -> anyhow::Result<()> {
         // stop anything currently playing first, Moode needs it
         let url = &self.oh_control_full_url;
         self.oh_stop_play(url);
@@ -585,21 +594,16 @@ impl Controller {
                 self.dev_name, self.host, self.port
             ),
         );
-        let Ok(xmlbody) = TEMPLATES.oh_insert_pl.format(fmt_vars).inspect_err(|e| {
-            ui_log(
-                LogCategory::Error,
-                &format!("oh_play: error {e} formatting oh playlist xml"),
-            );
-        }) else {
-            return Err(BAD_TEMPL);
-        };
-        let _resp = soap_request(
+        let xmlbody = TEMPLATES
+            .oh_insert_pl
+            .format(fmt_vars)
+            .context("error formatting the OH playlist")?;
+        let insert_resp = soap_request(
             &self.agent,
             url,
             "urn:av-openhome-org:service:Playlist:1#Insert",
             &xmlbody,
-        )
-        .unwrap_or_default();
+        );
         // send the Play command
         ui_log(
             LogCategory::Info,
@@ -608,56 +612,47 @@ impl Controller {
                 self.dev_name, self.host, self.port
             ),
         );
-        let _resp = soap_request(
+        let play_resp = soap_request(
             &self.agent,
             url,
             "urn:av-openhome-org:service:Playlist:1#Play",
             OH_PLAY_PL_TEMPLATE,
-        )
-        .unwrap_or_default();
-        Ok(())
+        );
+        check_reached(insert_resp, "OH Insert")?;
+        check_reached(play_resp, "OH Play")
     }
 
     /// `av_play` - send the `AVTransport` URI to the player and tell it to play
     ///
     /// the renderer will then try to get the audio from our built-in webserver
     /// at http://{_`my_ip`_}:`{server_port}/stream/swyh.wav`
-    fn av_play(&self, fmt_vars: &Context) -> Result<(), &'static str> {
+    fn av_play(&self, fmt_vars: &Context) -> anyhow::Result<()> {
         let url = &self.av_control_full_url;
         // to prevent error 705 (transport locked) on some devices
         // it's necessary to send a stop play request first
         self.av_stop_play(url);
         // now send SetAVTransportURI with metadate(DIDL-Lite) and play requests
-        let Ok(xmlbody) = TEMPLATES
+        let xmlbody = TEMPLATES
             .av_set_transport_uri
             .format(fmt_vars)
-            .inspect_err(|e| {
-                ui_log(
-                    LogCategory::Error,
-                    &format!("av_play: error {e} formatting set transport uri"),
-                );
-            })
-        else {
-            return Err(BAD_TEMPL);
-        };
-        let _resp = soap_request(
+            .context("error formatting the AV transport URI")?;
+        let set_uri_resp = soap_request(
             &self.agent,
             url,
             "urn:schemas-upnp-org:service:AVTransport:1#SetAVTransportURI",
             &xmlbody,
-        )
-        .unwrap_or_default();
+        );
         // the renderer will now send a head request first, so wait a bit
         thread::sleep(Duration::from_millis(100));
         // send play command
-        let _resp = soap_request(
+        let play_resp = soap_request(
             &self.agent,
             url,
             "urn:schemas-upnp-org:service:AVTransport:1#Play",
             AV_PLAY_TEMPLATE,
-        )
-        .unwrap_or_default();
-        Ok(())
+        );
+        check_reached(set_uri_resp, "AV SetAVTransportURI")?;
+        check_reached(play_resp, "AV Play")
     }
 
     /// `stop_play` - stop playing on this renderer (`OpenHome` or `AvTransport`)
@@ -734,7 +729,7 @@ impl Controller {
             "urn:av-openhome-org:service:Volume:1#Volume",
             OH_GET_VOL_TEMPLATE,
         )
-        .unwrap_or_else(|| "<Error/>".to_string());
+        .unwrap_or_else(|_| "<Error/>".to_string());
         // parse response to extract volume
         debug!("oh_get_volume response: {vol_xml}");
         let parser = EventReader::new(vol_xml.as_bytes());
@@ -785,7 +780,7 @@ impl Controller {
             "urn:schemas-upnp-org:service:RenderingControl:1#GetVolume",
             AV_GET_VOL_TEMPLATE,
         )
-        .unwrap_or_else(|| "<Error/>".to_string());
+        .unwrap_or_else(|_| "<Error/>".to_string());
         debug!("av_get_volume response: {vol_xml}");
         let parser = EventReader::new(vol_xml.as_bytes());
         let mut cur_elem = EcoString::new();
@@ -883,6 +878,140 @@ impl Controller {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{
+        io::{BufRead, BufReader, Read, Write},
+        net::{Ipv4Addr, TcpListener, TcpStream},
+        time::Instant,
+    };
+
+    const LOCALHOST: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
+
+    /// a renderer with its control URL on localhost, and short timeouts
+    fn local_renderer(port: u16, openhome: bool) -> Renderer {
+        let agent = ureq::Agent::new_with_config(
+            ureq::Agent::config_builder()
+                .proxy(None)
+                .timeout_global(Some(Duration::from_millis(500)))
+                .build(),
+        );
+        let mut rend = Renderer::new(&agent);
+        let c = Arc::make_mut(&mut rend.controller);
+        c.supported_protocols = SupportedProtocols {
+            openhome,
+            avtransport: !openhome,
+        };
+        c.oh_control_full_url = format!("http://127.0.0.1:{port}/oh");
+        c.av_control_full_url = format!("http://127.0.0.1:{port}/av");
+        rend
+    }
+
+    fn play(rend: &mut Renderer) -> anyhow::Result<()> {
+        // not StreamInfo::new(), that reads the real config
+        let streaminfo = StreamInfo {
+            sample_rate: 48_000,
+            bits_per_sample: BitDepth::Bits16,
+            streaming_format: StreamingFormat::Flac,
+            server_port: 5901,
+        };
+        rend.play(LOCALHOST, streaminfo)
+    }
+
+    /// read a complete request, and return its SOAP action (without the service)
+    fn read_request(stream: &TcpStream) -> String {
+        let mut reader = BufReader::new(stream);
+        let (mut action, mut body_len) = (String::new(), 0);
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let line = line.trim().to_ascii_lowercase();
+            if line.is_empty() {
+                break;
+            }
+            if let Some(v) = line.strip_prefix("content-length:") {
+                body_len = v.trim().parse().unwrap();
+            } else if let Some(v) = line.strip_prefix("soapaction:") {
+                action = v
+                    .trim_matches(['"', ' '])
+                    .rsplit('#')
+                    .next()
+                    .unwrap()
+                    .into();
+            }
+        }
+        reader.read_exact(&mut vec![0; body_len]).unwrap();
+        action
+    }
+
+    /// answer the 3 requests that start playing with `status`, and return their actions
+    fn answer_play(listener: TcpListener, status: &'static str) -> thread::JoinHandle<Vec<String>> {
+        thread::spawn(move || {
+            (0..3)
+                .map(|_| {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    let action = read_request(&stream);
+                    write!(
+                        stream,
+                        "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    )
+                    .unwrap();
+                    action
+                })
+                .collect()
+        })
+    }
+
+    #[test]
+    fn play_succeeds_if_renderer_responds_even_with_an_error_status() {
+        for status in ["200 OK", "500 Internal Server Error"] {
+            for (openhome, expected) in [
+                (true, ["deleteall", "insert", "play"]),
+                (false, ["stop", "setavtransporturi", "play"]),
+            ] {
+                let listener = TcpListener::bind((LOCALHOST, 0)).unwrap();
+                let port = listener.local_addr().unwrap().port();
+                let server = answer_play(listener, status);
+                let result = play(&mut local_renderer(port, openhome));
+                assert!(result.is_ok(), "{status} openhome={openhome}: {result:?}");
+                assert_eq!(server.join().unwrap(), expected, "{status}");
+            }
+        }
+    }
+
+    #[test]
+    fn play_fails_if_renderer_refuses_the_connection() {
+        // a port that was just released, so nothing is listening on it
+        let port = TcpListener::bind((LOCALHOST, 0))
+            .and_then(|l| l.local_addr())
+            .unwrap()
+            .port();
+        for openhome in [true, false] {
+            let e = play(&mut local_renderer(port, openhome)).unwrap_err();
+            assert!(
+                matches!(e.downcast_ref(), Some(ureq::Error::Io(_))),
+                "openhome={openhome}: {e:#}"
+            );
+        }
+    }
+
+    #[test]
+    fn play_fails_if_renderer_does_not_respond() {
+        // connections are queued by the OS, but never accepted
+        let listener = TcpListener::bind((LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let start = Instant::now();
+        let e = play(&mut local_renderer(port, false)).unwrap_err();
+        assert!(
+            matches!(e.downcast_ref(), Some(ureq::Error::Timeout(_))),
+            "{e:#}"
+        );
+        assert!(start.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn play_fails_without_supported_protocol() {
+        let mut rend = Renderer::new(&ureq::agent());
+        assert!(play(&mut rend).is_err());
+    }
 
     #[test]
     fn parse_url_ip_with_port() {

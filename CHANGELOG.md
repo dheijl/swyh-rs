@@ -13,9 +13,12 @@
   - bugfix: an unusable config file (e.g. a typo after editing it) is now saved as `<configfile>.bad` before it is replaced with the default settings.
   - better error logging: show the cause of SSDP socket and SlimProto startup errors, and log failures to save the config. Added with the assistance of Claude.
   - CLI: startup failures now exit with a clear error message instead of a panic or `Error: -2`. This includes the streaming server port being in use, which previously left the CLI running without a server. A dry run (`-n`) no longer starts the server.
+  - CLI: start playing on a requested (`-o`) or remembered UPnP renderer that is discovered after startup, e.g. because it was still switched off. The CLI now waits for it instead of exiting, except for a dry run (`-n`). Names that can't be resolved at startup are no longer dropped from the `-o` list. Added with the assistance of Claude.
+  - bugfix (CLI): the renderer list was locked while starting playback, so a slow renderer could block SlimProto clients from connecting. Added with the assistance of Claude.
   - GUI: keep running if the network interfaces can't be enumerated, the server port is in use (now logged with the cause), or the restart after a config change fails.
   - when audio capture can't be resumed after losing the audio device, this is now logged. The CLI also retries if the new capture stream fails to start, instead of panicking.
   - bugfix: a FLAC encoder failure left the HTTP connection to the renderer hanging forever, the stream is now ended. Added with the assistance of Claude.
+  - bugfix: with FLAC, a renderer that stopped reading but kept its connection open made memory usage grow without limit, the encoded data waiting to be sent is now capped. Added with the assistance of Claude.
   - bugfix: failing to start playing because the renderer can't be reached or doesn't respond is now reported, and the GUI button is switched off again. Previously this was treated as a success. HTTP error responses are still only logged, as the renderer may play anyway. Added with the assistance of Claude.
   - refactor(streaming): replace stream size tuple consts with BodySize struct
   - refactor(audio): simplify tpdf dithering

@@ -11,7 +11,7 @@ use crate::{
     globals::statics::THREAD_STACK,
     utils::ui_logger::{LogCategory, ui_log},
 };
-use crossbeam_channel::{Receiver, Sender, unbounded};
+use crossbeam_channel::{Receiver, Sender, bounded};
 use fastrand::Rng;
 use flac_bound::{FlacEncoder, WriteWrapper};
 use std::{
@@ -24,6 +24,11 @@ use std::{
 };
 
 const NOISE_PERIOD_MS: u64 = 250; // milliseconds
+
+/// Max number of encoded chunks (normally one FLAC frame each) waiting for the client.
+/// If a stalled client lets this fill up the encoder blocks, so that the samples pile
+/// up in its input channel instead, where `ChannelStream::MAX_BACKLOG` limits them.
+const MAX_ENCODED_BACKLOG: usize = 1024;
 
 /// the flacwriter receives the data from the encoder
 /// and writes them to the flac output channel
@@ -77,7 +82,8 @@ impl FlacChannel {
         channels: u16,
         use_dither: Dither,
     ) -> FlacChannel {
-        let (flac_out, flac_in): (Sender<Vec<u8>>, Receiver<Vec<u8>>) = unbounded();
+        let (flac_out, flac_in): (Sender<Vec<u8>>, Receiver<Vec<u8>>) =
+            bounded(MAX_ENCODED_BACKLOG);
         let active = Arc::new(AtomicBool::new(true));
         let l_active = active.clone();
         let spawned = std::thread::Builder::new()
@@ -104,6 +110,8 @@ impl FlacChannel {
         FlacChannel { flac_in, active }
     }
 
+    /// Tell the encoder thread to stop. If it is blocked on a full output channel
+    /// it only ends once the last clone of `flac_in` is dropped, or read from.
     pub(crate) fn stop(&self) {
         self.active.store(false, Relaxed);
     }
@@ -197,6 +205,8 @@ fn fill_noise_buffer(rng: &mut Rng, noise_buf: &mut [i32]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crossbeam_channel::unbounded;
+    use std::{thread::sleep, time::Instant};
 
     const NOISE_VALUES: usize = (NOISE_MAX - NOISE_MIN) as usize;
 
@@ -236,6 +246,54 @@ mod tests {
         assert!(first.starts_with(b"fLaC"), "{first:02x?}");
         flac.stop();
         assert!(drains_and_disconnects(&flac));
+    }
+
+    /// poll until `condition` is true, `false` if that takes too long
+    fn wait_until(condition: impl Fn() -> bool) -> bool {
+        let start = Instant::now();
+        while !condition() {
+            if start.elapsed() > Duration::from_secs(30) {
+                return false;
+            }
+            sleep(Duration::from_millis(10));
+        }
+        true
+    }
+
+    /// an encoder for a client that doesn't read, with more input than fits in the output channel
+    fn stalled_encoder() -> (Sender<AudioSamples>, FlacChannel) {
+        let (tx, rx) = unbounded();
+        let flac = FlacChannel::start(rx, 48_000, BitDepth::Bits16, 2, Dither::NoDither);
+        let chunk = AudioSamples::from(vec![0.1f32; 4096 * 2]);
+        for _ in 0..MAX_ENCODED_BACKLOG * 2 {
+            tx.send(chunk.clone()).unwrap();
+        }
+        assert!(
+            wait_until(|| flac.flac_in.is_full()),
+            "the output channel is not capped, or did not fill up"
+        );
+        (tx, flac)
+    }
+
+    #[test]
+    fn stalled_client_leaves_samples_in_the_input_channel() {
+        let (tx, flac) = stalled_encoder();
+        // let the encoder finish the chunk it was working on
+        sleep(Duration::from_millis(100));
+        let waiting = tx.len();
+        assert!(waiting > 0);
+        sleep(Duration::from_millis(200));
+        assert_eq!(tx.len(), waiting, "the encoder is still taking samples");
+        assert_eq!(flac.flac_in.len(), MAX_ENCODED_BACKLOG);
+    }
+
+    #[test]
+    fn blocked_encoder_ends_when_the_client_is_gone() {
+        let (tx, flac) = stalled_encoder();
+        flac.stop();
+        drop(flac);
+        // the encoder thread owns the only receiver, so sending fails once it has ended
+        assert!(wait_until(|| tx.send(AudioSamples::from(vec![])).is_err()));
     }
 
     #[test]

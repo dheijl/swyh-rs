@@ -3,6 +3,10 @@
 - 1.21.3 (unreleased)
   - add an optional fixed audio capture buffer (Default/20/40 ms): GUI (Audio tab "Capture buffer") and CLI (`-B/--capture_buffer`), default is unchanged (audio backend decides). It works around high CPU usage when capturing through the ALSA PulseAudio plugin without PipeWire, e.g. Ubuntu 20.04 in a QEMU/KVM VM, where the capture thread was woken ~20 times per audio period: 20 ms lowered swyh-rs CPU usage from about 20% to 3%, 40 ms to 1-2%. If the device rejects the fixed buffer, capture falls back to the default buffer. See the Readme. Added with the assistance of Claude.
   - CLI: accept the documented long options `--bits` and `--player_ip`; until now only the undocumented `--bits_per_sample` and `--player` worked (both still do).
+  - CLI: a mistyped `--option=value` now gives an error message instead of a panic, and `--configfile=path` and `--configuration=id` now work.
+  - bugfix: the documented `--config_id` option was ignored when selecting the config file (only `-c` and `--configuration` worked), and options in the form `--option=value` prevented the config from being loaded.
+  - bugfix: an unusable config file (e.g. a typo after editing it) is now saved as `<configfile>.bad` before it is replaced with the default settings.
+  - better error logging: show the cause of SSDP socket and SlimProto startup errors, and log failures to save the config. Added with the assistance of Claude.
   - refactor(streaming): replace stream size tuple consts with BodySize struct
   - refactor(audio): simplify tpdf dithering
   - add ZH-TW translation (PR #315 by @skydreamer0)

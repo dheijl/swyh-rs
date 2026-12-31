@@ -13,9 +13,11 @@ use lexopt::{Parser, prelude::*};
 use log::LevelFilter;
 use serde::{Deserialize, Serialize};
 use std::{
-    f64, fs,
+    f64,
+    ffi::OsString,
+    fs,
     fs::File,
-    io::{BufWriter, Write},
+    io::{BufWriter, ErrorKind, Write},
     path::{Path, PathBuf},
 };
 use toml::from_str;
@@ -250,7 +252,7 @@ impl Configuration {
             last_network: None,
             config_dir: Self::get_config_dir().unwrap_or_default(),
             config_path: PathBuf::new(),
-            config_id: Some(Self::get_config_id().unwrap_or_default()),
+            config_id: Some(Self::get_config_id()),
             read_only: false,
             color_theme: Some(DEFAULT_COLOR_THEME),
             widget_scheme: Some(DEFAULT_WIDGET_SCHEME),
@@ -296,18 +298,35 @@ impl Configuration {
         Self::read_config_from(&configfile)
     }
 
-    /// Deserialises config from `configfile`, migrating/clamping stale field values and falling back to defaults on parse failure.
+    /// Deserialises config from `configfile`, migrating/clamping stale field values and falling back to defaults on parse failure (after backing up the unusable file).
     pub fn read_config_from(configfile: &Path) -> Result<Configuration> {
+        // true if there are settings in the file that we are unable to use
+        let mut unusable = false;
         let s = fs::read_to_string(configfile).unwrap_or_else(|error| {
             eprintln!("Unable to read config file: {error}");
+            unusable = error.kind() != ErrorKind::NotFound;
             String::new()
         });
         let mut config: Config = from_str(&s).unwrap_or_else(|error| {
             eprintln!("Unable to deserialize config: {error}");
+            unusable |= !s.trim().is_empty();
             Config {
                 configuration: Configuration::new(),
             }
         });
+        // a write-protected file is never overwritten, so it needs no backup
+        if unusable && !fs::metadata(configfile).is_ok_and(|m| m.permissions().readonly()) {
+            match backup_bad_config(configfile) {
+                Ok(backup) => eprintln!(
+                    "Using default settings, the unusable config was saved as {}",
+                    backup.display()
+                ),
+                Err(e) => {
+                    eprintln!("Using default settings, changes will not be saved: {e:#}");
+                    config.configuration.read_only = true;
+                }
+            }
+        }
         let mut force_update = false;
         if config.configuration.ssdp_interval_mins > 0.0
             && config.configuration.ssdp_interval_mins < 0.5
@@ -420,7 +439,7 @@ impl Configuration {
 
     /// Returns the effective config path: `-C`/`--configfile` arg overrides the standard location; creates the file with defaults if it doesn't exist yet.
     fn choose_config_path() -> Result<PathBuf> {
-        let Some(path) = Self::get_arg_config_path()? else {
+        let Some(path) = Self::get_arg_config_path() else {
             let configfile = Self::get_config_path(CONFIGFILE)?;
             if !Path::new(&configfile).exists() {
                 println!("Creating a new default config {}", configfile.display());
@@ -462,52 +481,60 @@ impl Configuration {
     }
 
     fn get_config_path(filename: &str) -> Result<PathBuf> {
-        let id = Self::get_config_id()?;
+        let id = Self::get_config_id();
         let configfilename = filename.replace("{}", &id);
         let config_dir = Self::get_config_dir()?;
         Ok(Path::new(&config_dir).join(configfilename))
     }
 
-    /// Reads the `-c`/`--configuration` CLI flag as the config-profile suffix (e.g. `"foo"` → `config_foo.toml`); CLI builds always use `"_cli"` when absent.
-    fn get_config_id() -> Result<String> {
-        let mut config_id = String::new();
-        let mut argparser = Parser::from_env();
-        while let Some(arg) = argparser
-            .next()
-            .context("failed to parse command line arguments")?
-        {
-            if let Short('c') | Long("configuration") = arg
-                && let Ok(id) = argparser.value()
-            {
-                config_id = id.string().unwrap_or_default();
-                break;
-            }
-        }
+    /// Reads the `-c`/`--config_id`/`--configuration` CLI flag as the config-profile suffix (e.g. `"foo"` → `config_foo.toml`); CLI builds always use `"_cli"` when absent.
+    fn get_config_id() -> String {
+        let config_id = find_option_value(Parser::from_env(), 'c', &["config_id", "configuration"])
+            .and_then(|id| id.into_string().ok())
+            .unwrap_or_default();
         #[cfg(feature = "cli")]
         if config_id.is_empty() {
-            config_id = "_cli".to_string();
+            return "_cli".to_string();
         }
-        Ok(config_id)
+        config_id
     }
 
     /// Reads the `-C`/`--configfile` CLI flag as a full path override (bypasses the standard config directory entirely).
-    fn get_arg_config_path() -> Result<Option<PathBuf>> {
-        let mut argparser = Parser::from_env();
-        let mut path = None;
-        while let Some(arg) = argparser
-            .next()
-            .context("failed to parse command line arguments")?
-        {
-            if let Short('C') | Long("configfile") = arg
-                && let Ok(opt) = argparser.value()
-            {
-                path = opt.string().ok().map(|s| PathBuf::from(&s));
-                break;
-            }
-        }
+    fn get_arg_config_path() -> Option<PathBuf> {
+        let path = find_option_value(Parser::from_env(), 'C', &["configfile"]).map(PathBuf::from);
         println!("ARG override configfile (-C): {path:?}");
-        Ok(path)
+        path
     }
+}
+
+/// Returns the value of the first occurrence of an option on the command line.
+/// All other options are skipped, including the values attached to them
+/// (`--other=value`): validating those is not the config loader's job.
+fn find_option_value(mut argparser: Parser, short: char, longs: &[&str]) -> Option<OsString> {
+    loop {
+        let found = match argparser.next() {
+            Ok(Some(Short(c))) => c == short,
+            Ok(Some(Long(name))) => longs.contains(&name),
+            Ok(Some(Value(_))) => false,
+            Ok(None) => return None,
+            // the attached value of the option we just skipped
+            Err(_) => false,
+        };
+        if found && let Ok(value) = argparser.value() {
+            return Some(value);
+        }
+    }
+}
+
+/// Copies an unusable config file to `<configfile>.bad`, so that saving the
+/// defaults that replace it can't destroy the user's settings.
+fn backup_bad_config(configfile: &Path) -> Result<PathBuf> {
+    let mut backup = configfile.as_os_str().to_owned();
+    backup.push(".bad");
+    let backup = PathBuf::from(backup);
+    fs::copy(configfile, &backup)
+        .with_context(|| format!("failed to back up config file to {}", backup.display()))?;
+    Ok(backup)
 }
 
 #[cfg(test)]
@@ -702,12 +729,84 @@ mod tests {
         // server_port expects an integer; a string value makes the whole
         // [configuration] table fail to deserialize, so read_config_from
         // should discard it entirely and fall back to Configuration::new().
-        let f = temp_toml("[configuration]\nserver_port = \"not-a-port\"\n");
-        let cfg = Configuration::read_config_from(f.path()).unwrap();
+        let bad = "[configuration]\nserver_port = \"not-a-port\"\n";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        fs::write(&path, bad).unwrap();
+        let cfg = Configuration::read_config_from(&path).unwrap();
         assert_eq!(cfg.server_port, Some(SERVER_PORT));
         assert_eq!(cfg.bits_per_sample, Some(16));
         assert_eq!(cfg.capture_timeout, Some(2000));
         assert_eq!(cfg.sound_source_index, Some(0));
+    }
+
+    #[test]
+    fn unusable_config_is_backed_up_before_defaults_are_saved() {
+        // a TOML syntax error, and a file that isn't valid UTF-8
+        for bad in [
+            &b"[configuration]\nserver_port = 5999\noops\n"[..],
+            &b"[configuration]\nlast_network = \"\xff\"\n"[..],
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("config.toml");
+            fs::write(&path, bad).unwrap();
+            let cfg = Configuration::read_config_from(&path).unwrap();
+            assert!(!cfg.read_only);
+            cfg.update_config_to(&path).unwrap();
+            assert_eq!(fs::read(dir.path().join("config.toml.bad")).unwrap(), bad);
+        }
+    }
+
+    #[test]
+    fn unusable_config_is_not_overwritten_when_backup_fails() {
+        let bad = "not toml";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        fs::write(&path, bad).unwrap();
+        // a directory in the way makes the backup fail
+        fs::create_dir(dir.path().join("config.toml.bad")).unwrap();
+        let cfg = Configuration::read_config_from(&path).unwrap();
+        assert!(cfg.read_only);
+        cfg.update_config_to(&path).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), bad);
+    }
+
+    #[test]
+    fn missing_empty_or_valid_config_is_not_backed_up() {
+        for content in [None, Some(""), Some("[configuration]\n")] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("config.toml");
+            if let Some(content) = content {
+                fs::write(&path, content).unwrap();
+            }
+            let cfg = Configuration::read_config_from(&path).unwrap();
+            assert!(!cfg.read_only, "{content:?}");
+            assert!(!dir.path().join("config.toml.bad").exists(), "{content:?}");
+        }
+    }
+
+    #[test]
+    fn find_option_value_accepts_all_spellings() {
+        let find = |args: &[&str]| {
+            find_option_value(
+                Parser::from_iter(args),
+                'c',
+                &["config_id", "configuration"],
+            )
+        };
+        let foo = Some(OsString::from("foo"));
+        assert_eq!(find(&["prog", "-c", "foo"]), foo);
+        assert_eq!(find(&["prog", "--config_id", "foo"]), foo);
+        assert_eq!(find(&["prog", "--config_id=foo"]), foo);
+        assert_eq!(find(&["prog", "--configuration", "foo"]), foo);
+        assert_eq!(find(&["prog", "--configuration=foo"]), foo);
+        // options with an attached value used to abort the scan
+        assert_eq!(find(&["prog", "--server_port=5901", "-c", "foo"]), foo);
+        assert_eq!(find(&["prog", "-p=5901", "-c", "foo"]), foo);
+        // -C is a different option
+        assert_eq!(find(&["prog", "-C", "foo"]), None);
+        assert_eq!(find(&["prog", "-c"]), None);
+        assert_eq!(find(&["prog"]), None);
     }
 
     #[test]

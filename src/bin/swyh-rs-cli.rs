@@ -94,7 +94,10 @@ fn main() -> Result<(), i32> {
             && let Some(ref audio_output_device) = audio_output_device_opt
         {
             conf.sound_source = Some(audio_output_device.name().into());
-            let _ = conf.update_config();
+            // logging is not set up yet
+            if let Err(e) = conf.update_config() {
+                eprintln!("Failed to save config: {e:#}");
+            }
         }
         conf.clone()
     };
@@ -492,7 +495,9 @@ fn main() -> Result<(), i32> {
 
 /// update config file en sync in-memory shared config
 fn sync_config(config: &Configuration) {
-    let _ = config.update_config();
+    if let Err(e) = config.update_config() {
+        error!("Failed to save config: {e:#}");
+    }
     // update in-memory shared config for other threads
     *get_config_mut() = config.clone();
 }
@@ -811,7 +816,7 @@ fn spawn_cli_slim_discovery() {
             if let Err(e) =
                 swyh_rs::slimproto::discovery::run_discovery(swyh_rs::slimproto::SLIM_PORT)
             {
-                error!("SlimProto discovery thread failed to start: {e}");
+                error!("SlimProto discovery thread failed to start: {e:#}");
             }
         });
     if let Err(e) = spawned {
@@ -828,7 +833,7 @@ fn spawn_cli_slim_server(local_addr: IpAddr) {
             if let Err(e) =
                 swyh_rs::slimproto::server::run_server(local_addr, swyh_rs::slimproto::SLIM_PORT)
             {
-                error!("SlimProto TCP server thread failed to start: {e}");
+                error!("SlimProto TCP server thread failed to start: {e:#}");
             }
         });
     if let Err(e) = spawned {

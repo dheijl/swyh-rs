@@ -92,7 +92,16 @@ Recognized options:
 
     pub(crate) fn parse_from(&mut self, mut argparser: Parser) -> Result<(), Vec<String>> {
         let mut errors: Vec<String> = Vec::new();
-        while let Some(arg) = argparser.next().unwrap() {
+        loop {
+            let arg = match argparser.next() {
+                Ok(Some(arg)) => arg,
+                Ok(None) => break,
+                // e.g. a value given to an unknown option: --unknown=value
+                Err(e) => {
+                    errors.push(format!("{e}."));
+                    continue;
+                }
+            };
             match arg {
                 Short('h') | Long("help") => {
                     self.help = true;
@@ -100,7 +109,11 @@ Recognized options:
                 Short('n') | Long("no_run") => {
                     self.dry_run = Some(true);
                 }
-                Short('c') | Long("config_id") => {
+                // handled in Configuration::read_config(), just skip the value here
+                Short('C') | Long("configfile") => {
+                    let _ = argparser.value();
+                }
+                Short('c') | Long("config_id" | "configuration") => {
                     if let Ok(id) = argparser.value() {
                         self.config_id = Some(id.string().unwrap_or_default());
                     };
@@ -897,6 +910,47 @@ mod tests {
         // lexopt only hits the else-branch (default true) when -P is the last arg
         let a = parse(&["prog", "-P"]).unwrap();
         assert_eq!(a.enable_slimproto, Some(true));
+    }
+
+    // --- unexpected values are reported, they must not panic ---
+
+    #[test]
+    fn unknown_option_with_value_is_an_error() {
+        let errs = parse(&["prog", "--sevrer_port=5901"]).unwrap_err();
+        assert_eq!(errs.len(), 1, "{errs:?}");
+        assert!(errs[0].contains("--sevrer_port"), "{errs:?}");
+    }
+
+    #[test]
+    fn value_for_flag_without_value_is_an_error() {
+        assert!(parse(&["prog", "--help=yes"]).is_err());
+        assert!(parse(&["prog", "-n=1"]).is_err());
+    }
+
+    #[test]
+    fn parsing_continues_after_unexpected_value() {
+        let errs = parse(&["prog", "--unknown=1", "-b", "32"]).unwrap_err();
+        assert_eq!(errs.len(), 2, "{errs:?}");
+    }
+
+    #[test]
+    fn config_options_accept_all_spellings() {
+        for args in [
+            &["prog", "--config_id=foo", "-n"][..],
+            &["prog", "--configuration=foo", "-n"],
+            &["prog", "--configuration", "foo", "-n"],
+        ] {
+            let a = parse(args).unwrap();
+            assert_eq!(a.config_id.as_deref(), Some("foo"), "{args:?}");
+            assert_eq!(a.dry_run, Some(true), "{args:?}");
+        }
+        for args in [
+            &["prog", "--configfile=/tmp/x.toml", "-n"][..],
+            &["prog", "--configfile", "/tmp/x.toml", "-n"],
+            &["prog", "-C", "/tmp/x.toml", "-n"],
+        ] {
+            assert_eq!(parse(args).unwrap().dry_run, Some(true), "{args:?}");
+        }
     }
 
     // --- error accumulation ---

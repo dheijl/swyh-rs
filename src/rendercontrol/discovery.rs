@@ -12,6 +12,7 @@ use hashbrown::{HashMap, HashSet};
 use log::{debug, error, info};
 use socket2::{Domain, Protocol, Socket, Type};
 use std::{
+    io,
     net::{IpAddr, SocketAddr, UdpSocket},
     sync::Arc,
     time::{Duration, Instant},
@@ -81,6 +82,20 @@ fn parse_ssdp_response(resp: &str) -> SsdpResponse {
     }
 }
 
+/// Log a failed SSDP socket operation together with its cause.
+fn log_ssdp_error(msg: &str, e: &io::Error) {
+    ui_log(LogCategory::Error, &format!("{msg} ({e})"));
+}
+
+/// Is this just the socket read timeout expiring? Reported as `WouldBlock`
+/// on Unix and as `TimedOut` on Windows.
+fn is_read_timeout(e: &io::Error) -> bool {
+    matches!(
+        e.kind(),
+        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+    )
+}
+
 /// Send SSDP M-SEARCH messages and collect AV/OH renderer responses.
 ///
 /// Returns a deduplicated list of `(location_url, socket_addr)` pairs,
@@ -95,26 +110,25 @@ ST: {device_type}\r\n\
 MX: 3\r\n\r\n";
 
     let bind_addr = SocketAddr::new(local_addr, 0);
-    let Ok(sock2) = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP)) else {
-        ui_log(LogCategory::Error, &fl!("err-ssdp-bind"));
-        return None;
-    };
-    if sock2.bind(&bind_addr.into()).is_err() {
-        ui_log(LogCategory::Error, &fl!("err-ssdp-bind"));
+    let sock2 = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))
+        .inspect_err(|e| log_ssdp_error(&fl!("err-ssdp-bind"), e))
+        .ok()?;
+    if let Err(e) = sock2.bind(&bind_addr.into()) {
+        log_ssdp_error(&fl!("err-ssdp-bind"), &e);
         return None;
     }
-    if sock2.set_broadcast(true).is_err() {
-        ui_log(LogCategory::Error, &fl!("err-ssdp-broadcast"));
+    if let Err(e) = sock2.set_broadcast(true) {
+        log_ssdp_error(&fl!("err-ssdp-broadcast"), &e);
     }
-    if sock2.set_multicast_ttl_v4(DEFAULT_SEARCH_TTL).is_err() {
-        ui_log(LogCategory::Error, &fl!("err-ssdp-ttl"));
+    if let Err(e) = sock2.set_multicast_ttl_v4(DEFAULT_SEARCH_TTL) {
+        log_ssdp_error(&fl!("err-ssdp-ttl"), &e);
     }
     // On macOS, binding to a specific IP does not automatically route outgoing
     // multicast through the correct interface; IP_MULTICAST_IF must be set explicitly.
     if let IpAddr::V4(local_v4) = local_addr
-        && sock2.set_multicast_if_v4(&local_v4).is_err()
+        && let Err(e) = sock2.set_multicast_if_v4(&local_v4)
     {
-        ui_log(LogCategory::Error, &fl!("err-ssdp-ttl"));
+        log_ssdp_error(&fl!("err-ssdp-ttl"), &e);
     }
     let socket: UdpSocket = sock2.into();
     let broadcast_address: SocketAddr = ([239, 255, 255, 250], 1900).into();
@@ -122,12 +136,12 @@ MX: 3\r\n\r\n";
     let mut av_devices: Vec<(String, SocketAddr)> = Vec::new();
 
     let msg = SSDP_DISCOVER_MSG.replace("{device_type}", OH_DEVICE);
-    if socket.send_to(msg.as_bytes(), broadcast_address).is_err() {
-        ui_log(LogCategory::Error, &fl!("err-ssdp-oh-send"));
+    if let Err(e) = socket.send_to(msg.as_bytes(), broadcast_address) {
+        log_ssdp_error(&fl!("err-ssdp-oh-send"), &e);
     }
     let msg = SSDP_DISCOVER_MSG.replace("{device_type}", AV_DEVICE);
-    if socket.send_to(msg.as_bytes(), broadcast_address).is_err() {
-        ui_log(LogCategory::Error, &fl!("err-ssdp-av-send"));
+    if let Err(e) = socket.send_to(msg.as_bytes(), broadcast_address) {
+        log_ssdp_error(&fl!("err-ssdp-av-send"), &e);
     }
 
     let start = Instant::now();
@@ -170,12 +184,7 @@ MX: 3\r\n\r\n";
                 }
             }
             Err(e) => {
-                // ignore socket read timeout on Windows or EAGAIN/EWOULBLOCK on Linux/Unix/MacOS
-                let error_text = e.to_string();
-                let to_ignore = ["10060", "os error 11", "os error 35"]
-                    .iter()
-                    .any(|s| error_text.contains(*s));
-                if !to_ignore {
+                if !is_read_timeout(&e) {
                     ui_log(
                         LogCategory::Error,
                         &format!("Error reading SSDP M-SEARCH response: {e}"),
@@ -476,6 +485,21 @@ Location: http://192.168.1.181:33065/dev/e8dbf26b-de8f-4c96-0000-0000002ea642/de
             IpAddr::from([192, 168, 1, 23]),
         );
         assert_eq!(rend.dev_url, "http://192.168.1.23:80/");
+    }
+
+    #[test]
+    fn read_timeout_is_recognized_by_kind() {
+        assert!(is_read_timeout(&io::ErrorKind::WouldBlock.into()));
+        assert!(is_read_timeout(&io::ErrorKind::TimedOut.into()));
+        assert!(!is_read_timeout(&io::ErrorKind::ConnectionReset.into()));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_errno_113_is_not_mistaken_for_errno_11() {
+        // EAGAIN (11) is the read timeout, EHOSTUNREACH (113) is a real error
+        assert!(is_read_timeout(&io::Error::from_raw_os_error(11)));
+        assert!(!is_read_timeout(&io::Error::from_raw_os_error(113)));
     }
 
     #[test]

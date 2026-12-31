@@ -18,6 +18,8 @@ new-audio-source-label = Nuova sorgente audio: { $name }
 chk-autoresume = Ripresa automatica
 chk-autoreconnect = Auto-Riconnessione
 chk-enable-slimproto = Abilita SlimProto
+chk-enable-ssdp = Abilita scoperta SSDP
+enable-ssdp-tooltip = Cerca automaticamente i renderer UPnP/DLNA. Se disattivata, i lettori possono comunque aprire da soli l'URL dello stream (riavvio necessario)
 ssdp-interval-label = Intervallo SSDP (minuti)
 ssdp-interval-tooltip = 0 = disattiva la scoperta UPnP/DLNA (riavvio necessario)
 btn-ssdp-discover = Avvia scoperta SSDP ora

@@ -18,6 +18,8 @@ new-audio-source-label = 新音訊來源：{ $name }
 chk-autoresume = 自動繼續播放
 chk-autoreconnect = 自動重新連線
 chk-enable-slimproto = 啟用 SlimProto
+chk-enable-ssdp = 啟用 SSDP 裝置搜尋
+enable-ssdp-tooltip = 自動搜尋 UPnP/DLNA 播放裝置。關閉後，播放器仍可自行開啟串流 URL（需要重新啟動）
 ssdp-interval-label = SSDP 間隔（分鐘）
 ssdp-interval-tooltip = 0 = 停用 UPnP/DLNA 裝置搜尋（需要重新啟動）
 btn-ssdp-discover = 立即執行 SSDP 裝置搜尋

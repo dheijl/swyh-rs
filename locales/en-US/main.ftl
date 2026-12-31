@@ -18,6 +18,8 @@ new-audio-source-label = New Audio Source: { $name }
 chk-autoresume = Autoresume play
 chk-autoreconnect = Autoreconnect
 chk-enable-slimproto = Enable SlimProto
+chk-enable-ssdp = Enable SSDP discovery
+enable-ssdp-tooltip = Automatically find UPnP/DLNA renderers. When off, players can still open the stream URL themselves (restart required)
 ssdp-interval-label = SSDP Interval (in minutes)
 ssdp-interval-tooltip = 0 = disable UPnP/DLNA discovery (restart required)
 btn-ssdp-discover = Run SSDP discovery now

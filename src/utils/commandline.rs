@@ -69,7 +69,7 @@ Recognized options:
     -r (--auto_resume) bool : auto_resume [false]
     -s (--sound_source) u16|string  : sound_source index or name [os default]
     -l (--log_level) string : log_level (info/debug) [info]
-    -i (--ssdp_interval) i32 : ssdp_interval_mins [10]
+    -i (--ssdp_interval) f64 : ssdp_interval_mins, 0 = no SSDP discovery, else minimum 0.5 [10]
     -b (--bits) u16 : bits_per_sample (16/24) [16]
     -f (--format) string : streaming_format (lpcm/flac/wav/rf64) [LPCM]
        optionally followed by a plus sign and a streamsize [LPCM+U64maxNotChunked] 

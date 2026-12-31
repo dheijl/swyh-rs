@@ -18,6 +18,8 @@ new-audio-source-label = Nieuwe Audio Bron: { $name }
 chk-autoresume = Autom. hervatten
 chk-autoreconnect = Auto-connecteren
 chk-enable-slimproto = SlimProto inschakelen
+chk-enable-ssdp = SSDP-ontdekking inschakelen
+enable-ssdp-tooltip = UPnP/DLNA-renderers automatisch zoeken. Indien uit, kunnen spelers de stream-URL nog steeds zelf openen (herstart vereist)
 ssdp-interval-label = SSDP Interval (in minuten)
 ssdp-interval-tooltip = 0 = UPnP/DLNA-ontdekking uitschakelen (herstart vereist)
 btn-ssdp-discover = SSDP-ontdekking nu uitvoeren

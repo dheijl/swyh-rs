@@ -18,9 +18,11 @@ new-audio-source-label = Ffynhonnell sain newydd: { $name }
 chk-autoresume = Awto-ailddechrau
 chk-autoreconnect = Awto-ailgysylltu
 chk-enable-slimproto = Galluogi SlimProto
+chk-enable-ssdp = Galluogi darganfod SSDP
+enable-ssdp-tooltip = darganfod rendrwyr UPnP/DLNA yn awtomatig. Pan fydd wedi'i ddiffodd, gall chwaraewyr agor URL y ffrwd eu hunain o hyd (rhaid ailgychwyn)
 ssdp-interval-label = Cyfwng SSDP (munudau)
-ssdp-interval-tooltip = 0 = analluogi canfod UPnP/DLNA (rhaid ailgychwyn)
-btn-ssdp-discover = Canfod SSDP nawr
+ssdp-interval-tooltip = 0 = analluogi darganfod UPnP/DLNA (rhaid ailgychwyn)
+btn-ssdp-discover = darganfod SSDP nawr
 log-level-label = Lefel log: { $level }
 fmt-label = Fformat: { $format }
 chk-24bit = 24-did
@@ -50,10 +52,10 @@ tab-status = Statws
 # Status messages
 status-setup-audio = Yn gosod ffynonellau sain
 status-injecting-silence = Yn chwistrellu distawrwydd i'r ffrwd allbwn
-status-starting-ssdp = Yn cychwyn canfod SSDP
-status-ssdp-interval-zero = Cyfwng SSDP yn 0 => Hepgor canfod SSDP
-status-starting-slimproto = Yn cychwyn canfod SlimProto
-status-slimproto-disabled = Canfod SlimProto wedi'i analluogi
+status-starting-ssdp = Yn cychwyn darganfod SSDP
+status-ssdp-interval-zero = Cyfwng SSDP yn 0 => Hepgor darganfod SSDP
+status-starting-slimproto = Yn cychwyn darganfod SlimProto
+status-slimproto-disabled = darganfod SlimProto wedi'i analluogi
 status-loaded-config = Ffurfweddiad wedi'i lwytho -c { $id }
 status-serving-started = Gweini wedi cychwyn ar borth { $port }...
 status-playing-to = Yn chwarae i { $name }
@@ -103,8 +105,8 @@ err-ssdp-parse-ip = SSDP: Methu dosrannu'r cyfeiriad IP lleol.
 err-ssdp-bind = SSDP: Methu rhwymo i'r soced.
 err-ssdp-broadcast = SSDP: Methu gosod y soced i ddarlledu.
 err-ssdp-ttl = SSDP: Methu gosod DEFAULT_SEARCH_TTL ar y soced.
-err-ssdp-oh-send = SSDP: methu anfon neges canfod OpenHome
-err-ssdp-av-send = SSDP: methu anfon neges canfod AV Transport
+err-ssdp-oh-send = SSDP: methu anfon neges darganfod OpenHome
+err-ssdp-av-send = SSDP: methu anfon neges darganfod AV Transport
 
 # Process priority
 priority-nice = Bellach yn rhedeg gyda gwerth nice -10
@@ -119,7 +121,7 @@ err-local-address-loopback = Methu cael cyfeiriad rhwydwaith lleol! Dim ond ar {
 err-capture-audio = Methu cipio sain... Gwiriwch y ffurfweddiad.
 err-play-stream = Methu chwarae'r ffrwd sain.
 err-inject-silence = Methu chwistrellu distawrwydd!
-err-ssdp-spawn = Methu creu edefyn canfod SSDP: { $error }
+err-ssdp-spawn = Methu creu edefyn darganfod SSDP: { $error }
 err-rms-spawn = Methu creu edefyn monitor RMS: { $error }
 err-server-spawn = Methu creu edefyn y Gweinydd Ffrydio HTTP: { $error }
 
@@ -127,13 +129,13 @@ err-server-spawn = Methu creu edefyn y Gweinydd Ffrydio HTTP: { $error }
 debug-build-warning = Yn rhedeg adeiliad DEBUG => lefel log wedi'i gosod i DEBUG!
 
 # CLI: audio source discovery
-cli-found-audio-source = Wedi canfod ffynhonnell sain: mynegai = { $index }, enw = { $name }
+cli-found-audio-source = Wedi darganfod ffynhonnell sain: mynegai = { $index }, enw = { $name }
 cli-selected-audio-source-idx = Ffynhonnell sain a ddewiswyd: { $name }[#{ $index }]
 cli-selected-audio-source = Ffynhonnell sain a ddewiswyd: { $name }
 cli-selected-audio-source-pos = Ffynhonnell sain a ddewiswyd: { $name }:{ $pos }
 
 # CLI: network / renderer discovery
-cli-found-network = Wedi canfod rhwydwaith: { $ip }
+cli-found-network = Wedi darganfod rhwydwaith: { $ip }
 cli-available-renderer = Rendrwr ar gael #{ $n }: { $name } ar { $addr }
 cli-default-renderer-ip = IP rendrwr rhagosodedig: { $ip } => { $addr }
 cli-active-renderer = Rendrwr gweithredol: { $name } => { $addr }

@@ -240,6 +240,7 @@ struct AppTab {
     auto_resume: CheckButton,
     auto_reconnect: CheckButton,
     enable_slimproto: CheckButton,
+    enable_ssdp: CheckButton,
     show_rms: CheckButton,
     rms_meter: LevelMeter,
 }
@@ -247,6 +248,78 @@ struct AppTab {
 /// Status tab: read-only live summary of the current config.
 struct StatusTab {
     group: Group,
+}
+
+/// The SSDP interval to restore when discovery is enabled again: the last
+/// nonzero one, so keep `remembered` if discovery is currently disabled.
+fn remember_ssdp_interval(current: f64, remembered: f64) -> f64 {
+    if current > 0.0 { current } else { remembered }
+}
+
+/// The SSDP interval that goes with the "Enable SSDP discovery" checkbox state
+/// (zero = no discovery).
+fn ssdp_interval_for_checkbox(enabled: bool, remembered: f64) -> f64 {
+    if enabled { remembered } else { 0.0 }
+}
+
+/// Connects the SSDP interval counter (Network tab) and the "Enable SSDP discovery"
+/// checkbox (App tab). Both edit `ssdp_interval_mins`, so a change to one must also
+/// update the other: the counter saves its own value on mere mouse enter/leave.
+fn connect_ssdp_controls(ctx: &TabCtx, ssdp_interval: &mut Counter, enable_ssdp: &mut CheckButton) {
+    let default_sample_rate = ctx.default_sample_rate;
+    let remembered = Rc::new(Cell::new(remember_ssdp_interval(
+        ctx.config.ssdp_interval_mins,
+        Configuration::default().ssdp_interval_mins,
+    )));
+
+    let mut apply_interval = {
+        let remembered = remembered.clone();
+        let config_changed = ctx.config_changed.clone();
+        let mut status_buf = ctx.status_buf.clone();
+        let mut ssdp_interval = ssdp_interval.clone();
+        let mut enable_ssdp = enable_ssdp.clone();
+        move |minutes: f64| {
+            // the read guard is dropped at the end of this statement
+            let current = get_config().ssdp_interval_mins;
+            if (current - minutes).abs() <= 0.09 {
+                return;
+            }
+            remembered.set(remember_ssdp_interval(current, remembered.get()));
+            update_config_with(|c| c.ssdp_interval_mins = minutes);
+            ui_log(
+                LogCategory::Warning,
+                &fl!("warn-ssdp-changed", "interval" = minutes),
+            );
+            // setting a value does not trigger the widget's callback
+            ssdp_interval.set_value(minutes);
+            enable_ssdp.set(minutes > 0.0);
+            status_buf.set_text(&StatusTab::format_status(default_sample_rate));
+            config_changed.set(true);
+        }
+    };
+
+    ssdp_interval.handle({
+        let mut apply_interval = apply_interval.clone();
+        move |b, ev| {
+            // zero = no ssdp, else minimum ssdp discovery interval is 0,5 minutes
+            match ev {
+                Event::Leave | Event::Enter | Event::Unfocus => {
+                    let v = match b.value() {
+                        ..=0.0 => 0.0,
+                        0.01..=1.0 => 1.0,
+                        _ => b.value(),
+                    };
+                    b.set_value(v);
+                    apply_interval(b.value());
+                    true
+                }
+                _ => false,
+            }
+        }
+    });
+    enable_ssdp.set_callback(move |b| {
+        apply_interval(ssdp_interval_for_checkbox(b.is_set(), remembered.get()));
+    });
 }
 
 impl AudioTab {
@@ -821,43 +894,11 @@ impl NetworkTab {
     }
 
     /// SSDP discovery interval counter (minutes; zero disables periodic discovery).
+    /// Its event handler is set in [`connect_ssdp_controls`].
     fn build_ssdp_interval_counter(ctx: &TabCtx) -> Counter {
-        let config = ctx.config;
-        let default_sample_rate = ctx.default_sample_rate;
-
         let mut ssdp_interval = Counter::new(0, 0, 0, 0, "");
-        ssdp_interval.set_value(config.ssdp_interval_mins);
+        ssdp_interval.set_value(ctx.config.ssdp_interval_mins);
         ssdp_interval.set_tooltip(&fl!("ssdp-interval-tooltip"));
-        ssdp_interval.handle({
-            let config_changed = ctx.config_changed.clone();
-            let mut sb = ctx.status_buf.clone();
-            move |b, ev| {
-                // zero = no ssdp, else minimum ssdp discovery interval is 0,5 minutes
-                match ev {
-                    Event::Leave | Event::Enter | Event::Unfocus => {
-                        let v = match b.value() {
-                            ..=0.0 => 0.0,
-                            0.01..=1.0 => 1.0,
-                            _ => b.value(),
-                        };
-                        b.set_value(v);
-                        let ssdp_interval_mins = b.value();
-                        // the read guard in the `if` condition is dropped before the body runs
-                        if (get_config().ssdp_interval_mins - ssdp_interval_mins).abs() > 0.09 {
-                            update_config_with(|c| c.ssdp_interval_mins = ssdp_interval_mins);
-                            ui_log(
-                                LogCategory::Warning,
-                                &fl!("warn-ssdp-changed", "interval" = ssdp_interval_mins),
-                            );
-                            sb.set_text(&StatusTab::format_status(default_sample_rate));
-                            config_changed.set(true);
-                        }
-                        true
-                    }
-                    _ => false,
-                }
-            }
-        });
         ssdp_interval
     }
 
@@ -1166,6 +1207,16 @@ impl AppTab {
         enable_slimproto
     }
 
+    /// SSDP (UPnP/DLNA) discovery enable checkbox: ticked means a nonzero SSDP
+    /// interval, there is no separate config setting. Its callback is set in
+    /// [`connect_ssdp_controls`].
+    fn build_enable_ssdp_checkbox(ctx: &TabCtx) -> CheckButton {
+        let mut enable_ssdp = CheckButton::new(0, 0, 0, 0, fl!("chk-enable-ssdp").as_str());
+        enable_ssdp.set_tooltip(&fl!("enable-ssdp-tooltip"));
+        enable_ssdp.set(ctx.config.ssdp_interval_mins > 0.0);
+        enable_ssdp
+    }
+
     /// RMS monitor enable checkbox plus its two level meters — paired because
     /// the checkbox's callback resets both meters.
     fn build_rms_monitor_controls(ctx: &TabCtx) -> (CheckButton, LevelMeter) {
@@ -1270,12 +1321,14 @@ impl AppTab {
         app_col.add(&flx_autoresume);
         app_col.fixed(&flx_autoresume, ROW_H);
 
-        // SlimProto (squeezelite) discovery on/off
+        // SlimProto (squeezelite) and SSDP (UPnP/DLNA) discovery on/off
         let enable_slimproto = Self::build_enable_slimproto_checkbox(ctx);
+        let enable_ssdp = Self::build_enable_ssdp_checkbox(ctx);
         let mut flx_enable_slimproto = Flex::new(0, 0, GW, ROW_H, "");
         flx_enable_slimproto.set_type(FlexType::Row);
         flx_enable_slimproto.end();
         flx_enable_slimproto.add(&enable_slimproto);
+        flx_enable_slimproto.add(&enable_ssdp);
         app_col.add(&flx_enable_slimproto);
         app_col.fixed(&flx_enable_slimproto, ROW_H);
 
@@ -1299,6 +1352,7 @@ impl AppTab {
             auto_resume,
             auto_reconnect,
             enable_slimproto,
+            enable_ssdp,
             show_rms,
             rms_meter,
         }
@@ -1627,10 +1681,15 @@ impl MainForm {
         let audio_tab = AudioTab::new(&ctx, audio_sources);
         tabs.add(&audio_tab.group);
 
-        let network_tab = NetworkTab::new(&ctx, networks, ssdp_kick_tx);
+        let mut network_tab = NetworkTab::new(&ctx, networks, ssdp_kick_tx);
         tabs.add(&network_tab.group);
 
-        let app_tab = AppTab::new(&ctx);
+        let mut app_tab = AppTab::new(&ctx);
+        connect_ssdp_controls(
+            &ctx,
+            &mut network_tab.ssdp_interval,
+            &mut app_tab.enable_ssdp,
+        );
         tabs.add(&app_tab.group);
 
         let status_tab = StatusTab::new(&ctx);
@@ -2329,6 +2388,28 @@ mod feedback_height_tests {
     #[test]
     fn renderer_area_is_empty_without_renderers() {
         assert_eq!(renderer_area_height(740, 400, 0), 0);
+    }
+}
+
+#[cfg(test)]
+mod ssdp_controls_tests {
+    use super::{remember_ssdp_interval, ssdp_interval_for_checkbox};
+
+    #[test]
+    fn unticking_disables_discovery() {
+        assert_eq!(ssdp_interval_for_checkbox(false, 5.0), 0.0);
+    }
+
+    #[test]
+    fn ticking_again_restores_previous_interval() {
+        let remembered = remember_ssdp_interval(5.0, 10.0);
+        assert_eq!(ssdp_interval_for_checkbox(true, remembered), 5.0);
+    }
+
+    #[test]
+    fn ticking_uses_default_when_started_disabled() {
+        let remembered = remember_ssdp_interval(0.0, 10.0);
+        assert_eq!(ssdp_interval_for_checkbox(true, remembered), 10.0);
     }
 }
 

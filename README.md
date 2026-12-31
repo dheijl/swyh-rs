@@ -266,6 +266,7 @@ and restart Pipewire.
 - **RMS monitor**: enable visualisation of the RMS level (L+R channels) of the captured audio. Use this to verify that swyh-rs is actually capturing audio. Adds a negligible amount of CPU use.
   Since 1.21.2, the meter shows -60 to 0 dBFS from left to right, with tick marks at -50, -40, -30, -20, -10 and -3 dB. The green zone ends at -12 dB, and the red zone starts at -3 dB, the RMS level of a full-scale sine wave. The small marker on each bar holds the recent peak level for 1.5 s, then falls back.
 - **Enable SlimProto**: enable or disable SlimProto (squeezelite) discovery and control, see [SlimProto (Squeezelite) support](#slimproto-squeezelite-support). Enabled by default. Changing this requires a restart.
+- **Enable SSDP discovery**: enable or disable the automatic discovery of UPnP/DLNA renderers. Disabling it sets the **SSDP interval** in the Network tab to 0, enabling it again restores the previous interval (or the default of 10 minutes). When disabled, players can still open the stream URL themselves. Changing this requires a restart.
 
 #### Status tab
 
@@ -303,7 +304,7 @@ Recognized options:
     -r (--auto_resume) bool : auto_resume [false]
     -s (--sound_source) u16|string  : sound_source index or name [os default]
     -l (--log_level) string : log_level (info/debug) [info]
-    -i (--ssdp_interval) i32 : ssdp_interval_mins [10]
+    -i (--ssdp_interval) f64 : ssdp_interval_mins, 0 = no SSDP discovery, else minimum 0.5 [10]
     -b (--bits) u16 : bits_per_sample (16/24) [16]
     -f (--format) string : streaming_format (lpcm/flac/wav/rf64) [LPCM]
        optionally followed by a plus sign and a streamsize [LPCM+U64maxNotChunked]
@@ -332,6 +333,8 @@ Short options allow you to append the value to the short option, for example -R4
 Boolean values accept y/yes/n/no/t/true/f/false/1/0.
 
 Like the GUI, swyh-rs-cli speaks SlimProto directly (see [SlimProto (Squeezelite) support](#slimproto-squeezelite-support)), enabled by default; disable it with `-P false` / `--slimproto false`. Discovered squeezelite clients are treated the same as UPnP/DLNA renderers for the `-o` option. Since squeezelite clients don't report their volume, it is set to 20% unless you specify a starting volume with `-v`.
+
+`-i 0` (or `ssdp_interval_mins = 0.0` in the CLI config file) disables SSDP discovery, but this is not the same as `-x` (`--serve_only`): with `-x` the CLI never starts playing by itself, while with an interval of 0 it still starts playing to the configured SlimProto players when they connect. UPnP/DLNA renderers are not found in that case. If SlimProto is disabled too, the CLI runs in serve-only mode. Like most options, `-i 0` is saved in the config file: use for example `-i 10` to enable discovery again.
 
 Hint: use the **-n (dry-run) mode** to get the index of the sound source device and the ip address of the receiver that you need to pass as commandline parameter.
 

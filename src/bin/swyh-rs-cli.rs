@@ -208,10 +208,9 @@ fn run() -> Result<()> {
         }
     };
 
-    // set args ssdp_interval, minimum is 0.5 minutes
-    if let Some(mut minutes) = args.ssdp_interval_mins {
-        minutes = minutes.max(0.5);
-        config.ssdp_interval_mins = minutes;
+    // set args ssdp_interval
+    if let Some(minutes) = args.ssdp_interval_mins {
+        config.ssdp_interval_mins = normalize_ssdp_interval(minutes);
     }
 
     // get the message channel
@@ -219,8 +218,12 @@ fn run() -> Result<()> {
     let msg_rx = get_msgchannel().1.clone();
 
     let mut serve_only = args.serve_only.unwrap_or(false);
+    // interval 0: ssdp discovery is disabled
+    let ssdp_enabled = config.ssdp_interval_mins > 0.0;
     // if only serving: no ssdp discovery
-    if !serve_only || args.dry_run.is_some() {
+    if !ssdp_enabled {
+        ui_log(LogCategory::Info, &fl!("status-ssdp-interval-zero"));
+    } else if !serve_only || args.dry_run.is_some() {
         ui_log(LogCategory::Info, &fl!("status-starting-ssdp"));
         spawn_cli_ssdp_updater(msg_tx.clone(), config.ssdp_interval_mins)?;
     }
@@ -248,7 +251,7 @@ fn run() -> Result<()> {
     }
 
     // translate player names to IP addresses using SSDP discovery results
-    if !serve_only && (args.player_ip.is_some() || config.last_renderer.is_some()) {
+    if ssdp_enabled && !serve_only && (args.player_ip.is_some() || config.last_renderer.is_some()) {
         resolve_player_names(&msg_rx, &mut args, config.last_renderer.as_deref());
     }
 
@@ -258,8 +261,8 @@ fn run() -> Result<()> {
         config.active_renderers.clone_from(active_players);
     }
 
-    // if no player specified: switch to serve mode
-    if config.last_renderer.is_none() {
+    // if no player specified, or no way to find one: switch to serve mode
+    if config.last_renderer.is_none() || (!ssdp_enabled && !config.enable_slimproto) {
         serve_only = true;
     }
 
@@ -830,6 +833,16 @@ fn spawn_cli_sample_distributor(
     Ok(())
 }
 
+/// The SSDP interval to use for a `-i` value: 0 disables discovery,
+/// anything else is raised to the minimum of 0.5 minutes.
+fn normalize_ssdp_interval(minutes: f64) -> f64 {
+    if minutes == 0.0 {
+        0.0
+    } else {
+        minutes.max(0.5)
+    }
+}
+
 /// spawn the CLI SSDP discovery thread
 fn spawn_cli_ssdp_updater(ssdp_tx: Sender<MessageType>, ssdp_interval_mins: f64) -> Result<()> {
     thread::Builder::new()
@@ -1120,6 +1133,23 @@ mod tests {
 
     fn names(names: &[&str]) -> Vec<String> {
         names.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn ssdp_interval_zero_disables_discovery() {
+        assert_eq!(normalize_ssdp_interval(0.0), 0.0);
+    }
+
+    #[test]
+    fn ssdp_interval_below_minimum_is_raised() {
+        assert_eq!(normalize_ssdp_interval(0.1), 0.5);
+        assert_eq!(normalize_ssdp_interval(-1.0), 0.5);
+    }
+
+    #[test]
+    fn valid_ssdp_interval_is_unchanged() {
+        assert_eq!(normalize_ssdp_interval(0.5), 0.5);
+        assert_eq!(normalize_ssdp_interval(10.0), 10.0);
     }
 
     #[test]

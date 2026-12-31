@@ -18,6 +18,8 @@ new-audio-source-label = 新しいオーディオソース：{ $name }
 chk-autoresume = 自動再開
 chk-autoreconnect = 自動再接続
 chk-enable-slimproto = SlimProto を有効にする
+chk-enable-ssdp = SSDP 探索を有効にする
+enable-ssdp-tooltip = UPnP/DLNA レンダラーを自動的に検索します。無効でも、プレーヤー側からストリーム URL を開くことはできます（再起動が必要）
 ssdp-interval-label = SSDP 間隔（分）
 ssdp-interval-tooltip = 0 = UPnP/DLNA 探索を無効化（再起動が必要）
 btn-ssdp-discover = SSDP 探索を今すぐ実行

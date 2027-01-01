@@ -20,8 +20,20 @@ use anyhow::Context;
 use crossbeam_channel::{Sender, unbounded};
 use ecow::EcoString;
 use log::debug;
-use std::{io, net::IpAddr, sync::Arc, thread, time::Duration};
+use socket2::SockRef;
+use std::{
+    io,
+    net::{IpAddr, TcpListener},
+    sync::Arc,
+    thread,
+    time::Duration,
+};
 use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
+
+/// A client that keeps its connection open but accepts no data for this long is disconnected.
+/// This is per write, and a partial write restarts it: while the last bits of buffer space
+/// fill up it can take a few times longer before a stalled client is noticed.
+const WRITE_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// streaming state feedback for a client
 #[derive(Debug, Clone, Eq, PartialEq)]
@@ -37,8 +49,7 @@ pub struct StreamerFeedBack {
 /// Separate from [`run_server`] so that the caller can do this before spawning
 /// the server thread, and knows right away if it fails (e.g. port in use).
 pub fn bind_server(local_addr: IpAddr, server_port: u16) -> anyhow::Result<Server> {
-    let server = Server::http((local_addr, server_port))
-        .map_err(anyhow::Error::from_boxed)
+    let server = listen(local_addr, server_port, WRITE_TIMEOUT)
         .with_context(|| format!("unable to listen on {local_addr}:{server_port}"))?;
     ui_log(
         LogCategory::Info,
@@ -48,6 +59,18 @@ pub fn bind_server(local_addr: IpAddr, server_port: u16) -> anyhow::Result<Serve
         ),
     );
     Ok(server)
+}
+
+/// Start a server whose connections fail with an error when a write is blocked for `write_timeout`.
+///
+/// `tiny_http` has no option for this and doesn't expose its sockets, so the timeout
+/// is set on the listening socket, and the accepted connections inherit it.
+fn listen(addr: IpAddr, port: u16, write_timeout: Duration) -> anyhow::Result<Server> {
+    let listener = TcpListener::bind((addr, port))?;
+    SockRef::from(&listener)
+        .set_write_timeout(Some(write_timeout))
+        .context("unable to set the write timeout")?;
+    Server::from_listener(listener, None).map_err(anyhow::Error::from_boxed)
 }
 
 /// `run_server` - run a tiny-http webserver to serve streaming requests from renderers
@@ -466,7 +489,11 @@ fn range_not_satisfiable(streaming_ctx: &StreamingContext, rq: Request) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::net::{Ipv4Addr, TcpListener};
+    use std::{
+        io::Write,
+        net::{Ipv4Addr, TcpStream},
+        time::Instant,
+    };
 
     #[test]
     fn bind_server_reports_port_in_use() {
@@ -481,5 +508,39 @@ mod tests {
         let cause = TcpListener::bind((addr, port)).unwrap_err();
         assert_eq!(cause.kind(), io::ErrorKind::AddrInUse);
         assert!(format!("{e:#}").contains(&cause.to_string()), "{e:#}");
+    }
+
+    #[test]
+    fn client_that_stops_reading_is_disconnected() {
+        let server = listen(
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            0,
+            Duration::from_millis(500),
+        )
+        .unwrap();
+        let mut client = TcpStream::connect(server.server_addr().to_ip().unwrap()).unwrap();
+        client
+            .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .unwrap();
+        let (done_tx, done_rx) = unbounded();
+        thread::spawn(move || {
+            let rq = server.recv().unwrap();
+            let endless = Response::new(StatusCode(200), vec![], io::repeat(0), None, None);
+            let start = Instant::now();
+            let result = rq.respond(endless);
+            let _ = done_tx.send((result, start.elapsed()));
+        });
+        // the client stays connected, but never reads the response
+        let (result, elapsed) = done_rx
+            .recv_timeout(Duration::from_secs(20))
+            .expect("the server is still waiting for the client");
+        let kind = result.expect_err("the stream is endless").kind();
+        // WouldBlock on Unix, TimedOut on Windows
+        assert!(
+            matches!(kind, io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut),
+            "{kind:?}"
+        );
+        println!("disconnected after {elapsed:?}");
+        drop(client);
     }
 }

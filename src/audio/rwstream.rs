@@ -15,7 +15,9 @@ use crate::{
         Endian::{self, *},
         StreamingContext, StreamingFormat,
     },
+    fl,
     globals::statics::get_config,
+    utils::ui_logger::{LogCategory, ui_log},
 };
 use crossbeam_channel::{Receiver, Sender};
 use ecow::EcoString;
@@ -151,15 +153,17 @@ pub struct ChannelStream {
     drop_samples_remaining: Arc<AtomicUsize>,
     /// Count of consecutive chunks dropped since the last pass-through
     drop_streak: Arc<AtomicUsize>,
+    /// Max number of samples queued in the input channel, see `MAX_BACKLOG_MS`
+    max_backlog: usize,
 }
 
 impl ChannelStream {
     /// Number of consecutive chunks `next_drop_decision` drops before
     /// forwarding one, during an active latency-reduction drop window.
     const DROPS_PER_CYCLE: usize = 2;
-    /// max number of chunks that can be queued in the write channel
-    /// before they are dropped
-    const MAX_BACKLOG: usize = 10_000;
+    /// Max duration of the audio waiting for the client (for FLAC: the encoded audio),
+    /// on top of the upfront buffering. A client that falls behind further is disconnected.
+    const MAX_BACKLOG_MS: u64 = 30_000;
 
     pub fn new(
         tx: Sender<AudioSamples>,
@@ -167,6 +171,8 @@ impl ChannelStream {
         context: &StreamingContext,
         header_offset: usize,
     ) -> ChannelStream {
+        let max_backlog_ms =
+            ChannelStream::MAX_BACKLOG_MS + u64::from(context.buffering_delay_msec);
         let flac_channel = if context.streaming_format == StreamingFormat::Flac {
             Some(FlacChannel::start(
                 rx.clone(),
@@ -174,6 +180,7 @@ impl ChannelStream {
                 context.bits_per_sample,
                 2,
                 context.use_dither,
+                max_backlog_ms,
             ))
         } else {
             None
@@ -220,6 +227,7 @@ impl ChannelStream {
                 u64::from(context.latency_reduction_msec),
             ))),
             drop_streak: Arc::new(AtomicUsize::new(0)),
+            max_backlog: stereo_sample_count(context.sample_rate, max_backlog_ms),
         }
     }
 
@@ -237,9 +245,16 @@ impl ChannelStream {
         self.stop.store(true, Ordering::Relaxed);
     }
 
+    /// End the HTTP response because the client can't keep up. Takes effect on the next
+    /// `read()`, a client that no longer reads at all is left to the server's write timeout.
+    /// Returns `true` only the first time, so that this is logged once.
+    fn stop_on_overflow(&self) -> bool {
+        !self.stop.swap(true, Ordering::Relaxed)
+    }
+
     /// Decides whether to drop this chunk
-    /// - either because the input channel is building up backlog (if streaming
-    ///   is stalled), never buffer more than `MAX_BACKLOG` chunks
+    /// - either because the input channel holds more than `MAX_BACKLOG_MS` of
+    ///   audio: the client is stalled or too slow, so the stream is ended too
     /// - or as part of the latency-reduction scheme: drops samples at a
     ///   rate of `DROPS_PER_CYCLE` until the desired latency reduction is
     ///   achieved, passing through every other chunk so silence detection at
@@ -248,10 +263,10 @@ impl ChannelStream {
     ///   buffer fill) and stops once the desired reduction is achieved.
     #[inline(always)]
     fn should_drop_chunk(&self, chunk_len: usize) -> bool {
-        if self.s.len() >= ChannelStream::MAX_BACKLOG {
-            #[cfg(debug_assertions)]
-            {
-                debug!("Samples buffer overflow, dropping chunks!");
+        if backlog_exceeded(self.s.len(), chunk_len, self.max_backlog) {
+            // the FLAC encoder always keeps up, unless it ended: it has logged why
+            if self.stop_on_overflow() && self.flac_channel.is_none() {
+                ui_log(LogCategory::Error, &fl!("err-client-too-slow"));
             }
             return true;
         }
@@ -600,6 +615,13 @@ fn stereo_sample_count(sample_rate: u32, ms: u64) -> usize {
     ((u64::from(sample_rate) * 2 * ms) / 1000) as usize
 }
 
+/// Are there more than `max_samples` samples waiting in a channel with `queued_chunks`
+/// chunks? Assumes that they all have the same size as the new one (`chunk_len`),
+/// which is close enough for a limit, and avoids counting the samples.
+fn backlog_exceeded(queued_chunks: usize, chunk_len: usize, max_samples: usize) -> bool {
+    queued_chunks.saturating_mul(chunk_len) > max_samples
+}
+
 /// Compute how many samples still need to be dropped to achieve the desired
 /// latency reduction
 fn next_drop_remaining(remaining: usize, chunk_len: usize) -> usize {
@@ -784,6 +806,63 @@ mod tests {
         assert_eq!(stereo_sample_count(0, 1000), 0);
         // non-exact-ms remainders truncate (matches get_silence_buffer's existing behavior)
         assert_eq!(stereo_sample_count(44_100, 1), 88);
+    }
+
+    #[test]
+    fn test_backlog_exceeded() {
+        let max = stereo_sample_count(48_000, 30_000);
+        // 10 ms chunks: 3000 of them are 30 s
+        assert!(!backlog_exceeded(0, 960, max));
+        assert!(!backlog_exceeded(3000, 960, max));
+        assert!(backlog_exceeded(3001, 960, max));
+        // the limit is a duration, so small chunks allow for more of them
+        assert!(!backlog_exceeded(30_000, 96, max));
+        assert!(backlog_exceeded(30_001, 96, max));
+        // one huge chunk always fits in an empty queue, and empty chunks don't count
+        assert!(!backlog_exceeded(0, max * 2, max));
+        assert!(!backlog_exceeded(usize::MAX, 0, max));
+    }
+
+    fn streaming_context(streaming_format: StreamingFormat) -> StreamingContext {
+        StreamingContext {
+            sample_rate: 48_000,
+            sample_format: cpal::SampleFormat::F32,
+            bits_per_sample: BitDepth::Bits16,
+            streaming_format,
+            buffering_delay_msec: 0,
+            latency_reduction_delay_msec: 0,
+            latency_reduction_msec: 0,
+            remote_addr: "127.0.0.1:1234".into(),
+            remote_ip: "127.0.0.1".into(),
+            chunksize: 8192,
+            streamsize: None,
+            url: "/stream/swyh.wav".into(),
+            use_dither: Dither::NoDither,
+            slim: false,
+        }
+    }
+
+    #[test]
+    fn test_slow_wav_client_ends_the_stream() {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let context = streaming_context(StreamingFormat::Wav);
+        let mut stream = ChannelStream::new(tx, rx, &context, 0);
+        // the clone that the sample distributor writes to
+        let client = stream.clone();
+        let chunk = AudioSamples::from(vec![0.1f32; 960]); // 10 ms
+        for _ in 0..=3000 {
+            client.write(chunk.clone());
+        }
+        let mut buf = [0u8; 8192];
+        assert_eq!(stream.read(&mut buf).unwrap(), 44, "expected the header");
+        assert!(stream.read(&mut buf).unwrap() > 0, "ended too early");
+        // refill what was read, and then some: now there is an overflow
+        for _ in 0..100 {
+            client.write(chunk.clone());
+        }
+        assert_eq!(stream.s.len(), 3001, "the backlog is not capped");
+        assert_eq!(stream.read(&mut buf).unwrap(), 0, "the stream must end");
+        assert!(!client.stop_on_overflow(), "must be reported only once");
     }
 
     #[test]

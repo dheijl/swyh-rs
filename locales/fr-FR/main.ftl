@@ -91,6 +91,7 @@ flac-encoder-end = Thread encodeur Flac : fin.
 flac-encoder-silence-end = Thread encodeur Flac (injection de quasi-silence) : fin.
 flac-encoder-exit = Thread encodeur Flac terminé.
 err-flac-spawn = Échec du démarrage du thread encodeur Flac : { $error }.
+err-client-too-slow = Le client lit trop lentement, fin du flux.
 
 # Silence injection
 err-inject-silence-stream = Injection de silence : une erreur s'est produite sur le flux audio de sortie : { $error }

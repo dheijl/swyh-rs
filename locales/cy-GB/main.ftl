@@ -92,6 +92,7 @@ flac-encoder-end = Edefyn amgodiwr FLAC: diwedd.
 flac-encoder-silence-end = Edefyn amgodiwr FLAC (yn chwistrellu bron-ddistawrwydd): diwedd.
 flac-encoder-exit = Edefyn amgodiwr FLAC yn terfynu.
 err-flac-spawn = Methu creu edefyn amgodiwr FLAC: { $error }.
+err-client-too-slow = Mae'r cleient yn darllen yn rhy araf, yn dod â'r ffrwd i ben.
 
 # Silence injection
 err-inject-silence-stream = Chwistrellu distawrwydd: digwyddodd gwall ar y ffrwd sain allbwn: { $error }

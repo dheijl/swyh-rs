@@ -91,6 +91,7 @@ flac-encoder-end = Hilo del codificador FLAC: fin.
 flac-encoder-silence-end = Hilo del codificador FLAC (inyectando casi silencio): fin.
 flac-encoder-exit = Hilo del codificador FLAC terminado.
 err-flac-spawn = Error al iniciar el hilo del codificador FLAC: { $error }.
+err-client-too-slow = El cliente lee demasiado lento, se finaliza la transmisión.
 
 # Silence injection
 err-inject-silence-stream = Inyección de silencio: ocurrió un error en el stream de audio de salida: { $error }

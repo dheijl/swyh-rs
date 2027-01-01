@@ -91,6 +91,7 @@ flac-encoder-end = FLAC-Encoder-Thread: Ende.
 flac-encoder-silence-end = FLAC-Encoder-Thread (Stille einspeisen): Ende.
 flac-encoder-exit = FLAC-Encoder-Thread beendet.
 err-flac-spawn = FLAC-Encoder-Thread konnte nicht gestartet werden: { $error }.
+err-client-too-slow = Der Client liest zu langsam, der Stream wird beendet.
 
 # Silence injection
 err-inject-silence-stream = Stille einspeisen: Fehler im Audioausgabestrom: { $error }

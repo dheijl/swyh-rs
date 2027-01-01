@@ -91,6 +91,7 @@ flac-encoder-end = FLAC エンコーダースレッド：終了。
 flac-encoder-silence-end = FLAC エンコーダースレッド（無音近くを挿入中）：終了。
 flac-encoder-exit = FLAC エンコーダースレッドを終了しました。
 err-flac-spawn = FLAC エンコーダースレッドを起動できませんでした：{ $error }。
+err-client-too-slow = クライアントの読み取りが遅すぎるため、ストリームを終了します。
 
 # Silence injection
 err-inject-silence-stream = 無音挿入：出力オーディオストリームでエラーが発生しました：{ $error }

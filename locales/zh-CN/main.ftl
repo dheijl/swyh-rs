@@ -91,6 +91,7 @@ flac-encoder-end = FLAC 编码器线程：结束。
 flac-encoder-silence-end = FLAC 编码器线程（注入近静音）：结束。
 flac-encoder-exit = FLAC 编码器线程退出。
 err-flac-spawn = 无法生成 FLAC 编码器线程：{ $error }。
+err-client-too-slow = 客户端读取过慢，正在结束流。
 
 # Silence injection
 err-inject-silence-stream = 注入静音：输出音频流发生错误：{ $error }

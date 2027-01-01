@@ -92,6 +92,7 @@ flac-encoder-end = FLAC 編碼器執行緒：結束。
 flac-encoder-silence-end = FLAC 編碼器執行緒（插入近乎靜音的訊號）：結束。
 flac-encoder-exit = FLAC 編碼器執行緒已結束。
 err-flac-spawn = 無法建立 FLAC 編碼器執行緒：{ $error }。
+err-client-too-slow = 用戶端讀取過慢，正在結束串流。
 
 # Silence injection
 err-inject-silence-stream = 插入靜音：輸出音訊串流發生錯誤：{ $error }

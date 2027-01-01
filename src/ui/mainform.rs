@@ -1507,15 +1507,21 @@ impl StatusTab {
         s.push('\n');
         let _ = writeln!(
             s,
-            "{}  {}   {}  {}   {}  {}   {}  {}",
+            "{}  {}   {}  {}   {}  {}",
             fl!("chk-autoresume"),
             bool_icon(config.auto_resume),
             fl!("chk-autoreconnect"),
             bool_icon(config.auto_reconnect),
             fl!("chk-rms-monitor"),
             bool_icon(config.monitor_rms),
+        );
+        let _ = writeln!(
+            s,
+            "{}  {}   {}  {}",
             fl!("chk-enable-slimproto"),
             bool_icon(config.enable_slimproto),
+            fl!("chk-enable-ssdp"),
+            bool_icon(ssdp > 0.0),
         );
         s
     }

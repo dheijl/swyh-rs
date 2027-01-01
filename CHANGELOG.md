@@ -1,6 +1,6 @@
 # swyh-rs Changelog
 
-- 1.21.3 (unreleased)
+- 1.21.4-rc1 (unreleased)
   - add an optional fixed audio capture buffer (Default/20/40 ms): GUI (Audio tab "Capture buffer") and CLI (`-B/--capture_buffer`), default is unchanged (audio backend decides). It works around high CPU usage when capturing through the ALSA PulseAudio plugin without PipeWire, e.g. Ubuntu 20.04 in a QEMU/KVM VM, where the capture thread was woken ~20 times per audio period: 20 ms lowered swyh-rs CPU usage from about 20% to 3%, 40 ms to 1-2%. If the device rejects the fixed buffer, capture falls back to the default buffer. See the Readme. Added with the assistance of Claude.
   - GUI: add an "Enable SSDP discovery" checkbox next to "Enable SlimProto" in the App tab. Disabling it sets the SSDP interval to 0, enabling it restores the previous interval. Added with the assistance of Claude.
   - bugfix: with `ssdp_interval_mins = 0.0` in its config file the CLI ran SSDP discovery non-stop, discovery is now disabled like in the GUI. If SlimProto is disabled too, the CLI switches to serve-only mode. Added with the assistance of Claude.

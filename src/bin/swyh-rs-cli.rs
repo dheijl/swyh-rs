@@ -46,7 +46,9 @@ use swyh_rs::{
             get_config_mut, get_msgchannel, get_renderers, get_renderers_mut, stop_clients_by_ip,
         },
     },
-    rendercontrol::{Renderer, StreamInfo, WavData, discover, new_agent},
+    rendercontrol::{
+        Renderer, StreamEndedAction, StreamInfo, WavData, after_stream_end, discover, new_agent,
+    },
     server::streaming_server::{bind_server, run_server},
     utils::{
         commandline::Args,
@@ -455,7 +457,10 @@ fn run() -> Result<()> {
                         let still_streaming = get_clients().values().any(|chanstrm| {
                             chanstrm.remote_ip == streamer_feedback.remote_ip && !chanstrm.is_slim
                         });
-                        if !still_streaming && autoresume {
+                        // there is no button to stop a renderer in the CLI
+                        if after_stream_end(still_streaming, autoresume, true)
+                            == StreamEndedAction::Resume
+                        {
                             // clone the renderer out of the lock before doing any
                             // (blocking) network I/O, so a slow/unresponsive renderer
                             // doesn't stall the global RENDERERS lock for other threads
@@ -464,7 +469,9 @@ fn run() -> Result<()> {
                                 .filter_map(RendererKind::as_upnp)
                                 .find(|r| r.controller.remote_addr == streamer_feedback.remote_ip)
                                 .cloned();
-                            if let Some(mut r) = renderer {
+                            if let Some(mut r) = renderer
+                                && r.may_resume()
+                            {
                                 play_logged(&mut r, local_addr, streaminfo);
                             }
                         }
@@ -481,6 +488,8 @@ fn run() -> Result<()> {
                         );
                     }
                 }
+                // never fires in the CLI either: it uses may_resume(), not spawn_resume()
+                MessageType::ResumeSkipped(_) => {}
                 MessageType::CaptureAborted => {
                     let mut capture_retry_count = 0i32;
                     let mut resumed = false;

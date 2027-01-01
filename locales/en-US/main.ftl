@@ -59,6 +59,7 @@ status-slimproto-disabled = SlimProto discovery disabled
 status-loaded-config = Loaded configuration -c { $id }
 status-serving-started = Serving started on port { $port }...
 status-playing-to = Playing to { $name }
+status-paused-no-resume = { $name } is paused, not resuming automatically.
 status-shutting-down = Shutting down { $name }
 status-dry-run-exit = dry-run - exiting...
 status-new-renderer = New renderer { $name } at { $addr }

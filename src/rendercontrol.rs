@@ -12,7 +12,7 @@ mod control;
 mod discovery;
 mod types;
 
-pub use control::PlayOutcome;
+pub use control::{PlayOutcome, StreamEndedAction, after_stream_end};
 pub use discovery::{discover, new_agent};
 #[cfg(feature = "gui")]
 pub use types::RendUI;

@@ -76,6 +76,7 @@ swyh-rs has been tested with
 - If you want to pause music without losing the connection you can enable the **Inject Silence** option. The InjectSilence flag is automatically added to the config file when you first start version 1.4.5 and defaults to _false_. Contributed by @genekellyjr, see issue #71, and @DanteDT. Since 1.12.0 Inject Silence should work with FLAC too. If you don't enable Inject Silence for FLAC, swyh-rs will automatically periodically inject some faint white noise in the absence of sound so that you hopefully don't loose the connection.
   - injecting silence will eat a neglegible amount of cpu cycles.
   - it seems that stuttering can occur with Sonos gear, especially with WiFi connections. You can try to set an initial buffering value to prevent this. According to @konyong installing ccproxy can also help, refer to issue #130 for more details.
+- Pausing on the renderer itself: since 1.21.3 a renderer that stops reading the stream while it is paused is disconnected after 15 seconds or somewhat longer. If it doesn't continue when you resume it, start it again with its button in swyh-rs.
 - Kef Wireless LS50 II (thanks @Turbomortel via Twitter)
 - Xbox 360, using Foobar2000 and entering the streaming url in foo_upnp (thanks @instinctualjealousy)
 - iEast Audiocast M5 using the WAV format header (thanks @Katharsas)
@@ -260,7 +261,7 @@ and restart Pipewire.
 
 - **Language / Theme**: select the UI language and FLTK colour theme. Supported languages: en-US, nl-NL, fr-FR, it-IT, de-DE, es-ES, cy-GB, zh-CN, zh-TW, ja-JP. On a fresh installation the system locale is used automatically; if the exact locale has no translation, the nearest base locale is tried (e.g. nl-BE → nl-NL, fr-CH → fr-FR), falling back to en-US. Traditional Chinese locales (zh-HK, zh-MO, zh-Hant) use zh-TW.
 - **Log level**: set the logging verbosity (info / debug). Log files are written to the _.swyh-rs_ folder in your home directory. Use the debug build and a console window to capture Rust "panic" messages that a release build cannot log.
-- **Auto-resume**: automatically resume streaming if a renderer stops unexpectedly. Always try disabling _Chunked Transfer Encoding_ first to see if that alone fixes the problem before enabling Auto-resume.
+- **Auto-resume**: automatically resume streaming if a renderer stops unexpectedly. Always try disabling _Chunked Transfer Encoding_ first to see if that alone fixes the problem before enabling Auto-resume. Since 1.21.3 a renderer that reports that it is paused is left alone. Stopping it on the device itself can't be distinguished from an unexpected stop, so it will start playing again: use the button in swyh-rs to stop it.
 - **Auto-reconnect**: re-activate all renderers that were active when swyh-rs was last closed.
 - **RMS monitor**: enable visualisation of the RMS level (L+R channels) of the captured audio. Use this to verify that swyh-rs is actually capturing audio. Adds a negligible amount of CPU use.
   Since 1.21.2, the meter shows -60 to 0 dBFS from left to right, with tick marks at -50, -40, -30, -20, -10 and -3 dB. The green zone ends at -12 dB, and the red zone starts at -3 dB, the RMS level of a full-scale sine wave. The small marker on each bar holds the recent peak level for 1.5 s, then falls back.

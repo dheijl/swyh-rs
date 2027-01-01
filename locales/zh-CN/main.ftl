@@ -59,6 +59,7 @@ status-slimproto-disabled = SlimProto 发现已禁用
 status-loaded-config = 已加载配置 -c { $id }
 status-serving-started = 已在端口 { $port } 上启动服务...
 status-playing-to = 正在播放到 { $name }
+status-paused-no-resume = { $name } 已暂停，不会自动恢复播放。
 status-shutting-down = 正在关闭 { $name }
 status-dry-run-exit = 演习模式 - 正在退出...
 status-new-renderer = 在 { $addr } 发现新渲染器 { $name }

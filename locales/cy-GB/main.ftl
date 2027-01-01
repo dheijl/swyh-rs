@@ -59,6 +59,7 @@ status-slimproto-disabled = darganfod SlimProto wedi'i analluogi
 status-loaded-config = Ffurfweddiad wedi'i lwytho -c { $id }
 status-serving-started = Gweini wedi cychwyn ar borth { $port }...
 status-playing-to = Yn chwarae i { $name }
+status-paused-no-resume = Mae { $name } wedi'i seibio, ni fydd yn ailddechrau'n awtomatig.
 status-shutting-down = Yn cau { $name }
 status-dry-run-exit = rhediad prawf - yn terfynu...
 status-new-renderer = Rendrwr newydd { $name } ar { $addr }

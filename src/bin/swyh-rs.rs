@@ -27,7 +27,9 @@ use swyh_rs::{
             update_config_with,
         },
     },
-    rendercontrol::{StreamInfo, WavData, find_matching_upnp_renderer},
+    rendercontrol::{
+        StreamEndedAction, StreamInfo, WavData, after_stream_end, find_matching_upnp_renderer,
+    },
     server::streaming_server::{StreamerFeedBack, bind_server, run_server},
     ui::{level_meter::LevelMeter, mainform::MainForm},
     utils::{
@@ -301,17 +303,13 @@ fn main() {
                             &format!("Failed to start playing on {}: {e}", outcome.remote_addr),
                         );
                         // a slow renderer may already be streaming when the request times out
-                        // check for ambiguous/absent UPnP match — see `find_matching_upnp_renderer`.
-                        if !is_upnp_streaming(&outcome.remote_addr)
-                            && let Some(renderer) =
-                                find_matching_upnp_renderer(&get_renderers(), &outcome.remote_addr)
-                        {
-                            renderer.playing.store(false, Ordering::Relaxed);
-                            if let Some(mut button) = renderer.rend_ui.button.clone() {
-                                button.set(false);
-                            }
-                        }
+                        switch_off_unless_streaming(&outcome.remote_addr);
                     }
+                }
+                // auto-resume found that the renderer is paused, one click on
+                // its button starts it again
+                MessageType::ResumeSkipped(remote_addr) => {
+                    switch_off_unless_streaming(&remote_addr);
                 }
                 // Audio device disappeared; retry up to 5 times
                 // cause may be an RDP connection, or a Bluetooth disconnect or whatever
@@ -674,6 +672,20 @@ fn is_upnp_streaming(remote_ip: &str) -> bool {
         .any(|chanstrm| chanstrm.remote_ip == remote_ip && !chanstrm.is_slim)
 }
 
+/// clear the playing state and the button of the UPnP renderer at `remote_ip`,
+/// unless it is connected to the streaming server
+fn switch_off_unless_streaming(remote_ip: &str) {
+    // check for ambiguous/absent UPnP match — see `find_matching_upnp_renderer`.
+    if !is_upnp_streaming(remote_ip)
+        && let Some(renderer) = find_matching_upnp_renderer(&get_renderers(), remote_ip)
+    {
+        renderer.playing.store(false, Ordering::Relaxed);
+        if let Some(mut button) = renderer.rend_ui.button.clone() {
+            button.set(false);
+        }
+    }
+}
+
 /// handle a `PlayerMessage` from the streaming server:
 /// update the renderer button state and auto-resume if configured
 fn handle_player_message(
@@ -701,23 +713,25 @@ fn handle_player_message(
             renderer.playing.store(true, Ordering::Relaxed);
             button.set(true);
         }
-        StreamingState::Ended => {
-            // check if the renderer has actually not started streaming again
-            // as this can happen with Bubble/Nest Audio OpenHome
-            if is_upnp_streaming(&streamer_feedback.remote_ip) {
+        StreamingState::Ended => match after_stream_end(
+            is_upnp_streaming(&streamer_feedback.remote_ip),
+            auto_resume,
+            button.is_set(),
+        ) {
+            StreamEndedAction::KeepPlaying => {
                 button.set(true);
                 renderer.playing.store(true, Ordering::Relaxed);
-            } else {
-                renderer.playing.store(false, Ordering::Relaxed);
-                if auto_resume && button.is_set() {
-                    let streaminfo = StreamInfo::new(wd.sample_rate);
-                    renderer.spawn_play(*local_addr, streaminfo);
-                    renderer.playing.store(true, Ordering::Relaxed);
-                } else {
-                    button.set(false);
-                }
             }
-        }
+            StreamEndedAction::Resume => {
+                let streaminfo = StreamInfo::new(wd.sample_rate);
+                renderer.spawn_resume(*local_addr, streaminfo);
+                renderer.playing.store(true, Ordering::Relaxed);
+            }
+            StreamEndedAction::Stop => {
+                renderer.playing.store(false, Ordering::Relaxed);
+                button.set(false);
+            }
+        },
     }
 }
 

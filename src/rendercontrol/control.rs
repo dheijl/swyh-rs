@@ -10,6 +10,7 @@ use crate::{
         messages::MessageType,
         streaming::{BitDepth, StreamingFormat},
     },
+    fl,
     globals::statics::{APP_VERSION, THREAD_STACK, get_msgchannel},
     utils::ui_logger::{LogCategory, ui_log},
 };
@@ -129,6 +130,28 @@ xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\">\
 <u:Stop xmlns:u=\"urn:schemas-upnp-org:service:AVTransport:1\">\
 <InstanceID>0</InstanceID>\
 </u:Stop>\
+</s:Body>\
+</s:Envelope>";
+
+/// OH get transport state template
+static OH_TRANSPORT_STATE_TEMPLATE: &str = "\
+<?xml version=\"1.0\" encoding=\"utf-8\"?>\
+<s:Envelope s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\" \
+xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\">\
+<s:Body>\
+<u:TransportState xmlns:u=\"urn:av-openhome-org:service:Playlist:1\"/>\
+</s:Body>\
+</s:Envelope>";
+
+/// AV get transport state template
+static AV_TRANSPORT_INFO_TEMPLATE: &str = "\
+<?xml version=\"1.0\" encoding=\"utf-8\"?>\
+<s:Envelope s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\" \
+xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\">\
+<s:Body>\
+<u:GetTransportInfo xmlns:u=\"urn:schemas-upnp-org:service:AVTransport:1\">\
+<InstanceID>0</InstanceID>\
+</u:GetTransportInfo>\
 </s:Body>\
 </s:Envelope>";
 
@@ -270,6 +293,54 @@ fn check_reached(response: Result<String, ureq::Error>, request: &str) -> anyhow
         ) => Err(e).with_context(|| format!("{request} request failed")),
         _ => Ok(()),
     }
+}
+
+/// What to do when the stream to a renderer has ended
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StreamEndedAction {
+    /// it has already started streaming again, e.g. Bubble/Nest Audio OpenHome
+    KeepPlaying,
+    /// start playing again, unless it is paused (see [`Renderer::may_resume`])
+    Resume,
+    /// it is no longer playing
+    Stop,
+}
+
+/// Decide what to do when the stream to a renderer has ended.
+/// `switched_on` is false if the user has stopped the renderer.
+pub fn after_stream_end(
+    still_streaming: bool,
+    auto_resume: bool,
+    switched_on: bool,
+) -> StreamEndedAction {
+    if still_streaming {
+        StreamEndedAction::KeepPlaying
+    } else if auto_resume && switched_on {
+        StreamEndedAction::Resume
+    } else {
+        StreamEndedAction::Stop
+    }
+}
+
+/// extract the transport state from an AV `GetTransportInfo` or OH `TransportState` response
+fn parse_transport_state(xml: &str) -> Option<String> {
+    let mut in_state = false;
+    for e in EventReader::new(xml.as_bytes()) {
+        match e.ok()? {
+            XmlEvent::StartElement { name, .. } => {
+                in_state = matches!(name.local_name.as_str(), "CurrentTransportState" | "Value");
+            }
+            XmlEvent::EndElement { .. } => in_state = false,
+            XmlEvent::Characters(value) if in_state => return Some(value.trim().to_string()),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// is this the AV (`PAUSED_PLAYBACK`) or OH (`Paused`) transport state of a paused renderer?
+fn is_paused_state(state: &str) -> bool {
+    state.eq_ignore_ascii_case("PAUSED_PLAYBACK") || state.eq_ignore_ascii_case("Paused")
 }
 
 impl Renderer {
@@ -422,6 +493,26 @@ impl Renderer {
     /// against the same physical device. The outcome is delivered back on
     /// the UI thread as `MessageType::PlayResult`.
     pub fn spawn_play(&self, local_addr: IpAddr, streaminfo: StreamInfo) {
+        self.spawn_play_thread(local_addr, streaminfo, false);
+    }
+
+    /// [`Renderer::spawn_play`] for auto-resume: if the renderer turns out to
+    /// be paused it is left alone, and `MessageType::ResumeSkipped` is sent
+    /// instead of `MessageType::PlayResult`.
+    pub fn spawn_resume(&self, local_addr: IpAddr, streaminfo: StreamInfo) {
+        self.spawn_play_thread(local_addr, streaminfo, true);
+    }
+
+    /// May auto-resume start playing on this renderer again? Only `false` (and
+    /// logged) if the renderer reports that it is paused: pausing may end the
+    /// stream, and the renderer must not start playing again by itself then.
+    ///
+    /// Blocks on a SOAP round-trip.
+    pub fn may_resume(&self) -> bool {
+        self.controller.may_resume()
+    }
+
+    fn spawn_play_thread(&self, local_addr: IpAddr, streaminfo: StreamInfo, is_resume: bool) {
         if self
             .play_pending
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
@@ -442,14 +533,17 @@ impl Renderer {
             .name("renderer_play".into())
             .stack_size(THREAD_STACK)
             .spawn(move || {
-                let result = handler.play(local_addr, streaminfo);
-                pending.store(false, Ordering::Release);
-                let _ = get_msgchannel()
-                    .0
-                    .send(MessageType::PlayResult(PlayOutcome {
+                let msg = if is_resume && !handler.may_resume() {
+                    MessageType::ResumeSkipped(handler.remote_addr.clone())
+                } else {
+                    let result = handler.play(local_addr, streaminfo);
+                    MessageType::PlayResult(PlayOutcome {
                         remote_addr: handler.remote_addr.clone(),
                         result: result.map_err(|e| format!("{e:#}")),
-                    }));
+                    })
+                };
+                pending.store(false, Ordering::Release);
+                let _ = get_msgchannel().0.send(msg);
                 #[cfg(feature = "gui")]
                 app::awake();
             });
@@ -707,6 +801,47 @@ impl Controller {
             AV_STOP_PLAY_TEMPLATE,
         )
         .unwrap_or_default();
+    }
+
+    /// see [`Renderer::may_resume`]
+    fn may_resume(&self) -> bool {
+        let state = self.get_transport_state();
+        debug!(
+            "Transport state of {} => {}: {state:?}",
+            self.dev_name, self.remote_addr
+        );
+        let paused = state.as_deref().is_some_and(is_paused_state);
+        if paused {
+            ui_log(
+                LogCategory::Info,
+                &fl!("status-paused-no-resume", "name" = &self.dev_name),
+            );
+        }
+        !paused
+    }
+
+    /// get the transport state, using Openhome if present, else `AvTransport` (if present)
+    ///
+    /// `None` if the renderer doesn't report it (`soap_request` has logged any error)
+    fn get_transport_state(&self) -> Option<String> {
+        let response = if self.supported_protocols.openhome {
+            soap_request(
+                &self.agent,
+                &self.oh_control_full_url,
+                "urn:av-openhome-org:service:Playlist:1#TransportState",
+                OH_TRANSPORT_STATE_TEMPLATE,
+            )
+        } else if self.supported_protocols.avtransport {
+            soap_request(
+                &self.agent,
+                &self.av_control_full_url,
+                "urn:schemas-upnp-org:service:AVTransport:1#GetTransportInfo",
+                AV_TRANSPORT_INFO_TEMPLATE,
+            )
+        } else {
+            return None;
+        };
+        parse_transport_state(&response.ok()?)
     }
 
     /// get volume, using Openhome if present, else `AvTransport` (if present)
@@ -1010,6 +1145,107 @@ mod tests {
             "{e:#}"
         );
         assert!(start.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn after_stream_end_resumes_only_if_wanted() {
+        use StreamEndedAction::{KeepPlaying, Resume, Stop};
+        for (still_streaming, auto_resume, switched_on, expected) in [
+            (false, false, false, Stop),
+            (false, false, true, Stop),
+            (false, true, false, Stop),
+            (false, true, true, Resume),
+            (true, false, false, KeepPlaying),
+            (true, false, true, KeepPlaying),
+            (true, true, false, KeepPlaying),
+            (true, true, true, KeepPlaying),
+        ] {
+            assert_eq!(
+                after_stream_end(still_streaming, auto_resume, switched_on),
+                expected,
+                "{still_streaming} {auto_resume} {switched_on}"
+            );
+        }
+    }
+
+    fn av_state_response(state: &str) -> String {
+        format!(
+            "<?xml version=\"1.0\"?><s:Envelope \
+            xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body>\
+            <u:GetTransportInfoResponse \
+            xmlns:u=\"urn:schemas-upnp-org:service:AVTransport:1\">\
+            <CurrentTransportState>{state}</CurrentTransportState>\
+            <CurrentTransportStatus>OK</CurrentTransportStatus>\
+            <CurrentSpeed>1</CurrentSpeed>\
+            </u:GetTransportInfoResponse></s:Body></s:Envelope>"
+        )
+    }
+
+    fn oh_state_response(state: &str) -> String {
+        format!(
+            "<?xml version=\"1.0\"?><s:Envelope \
+            xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body>\
+            <u:TransportStateResponse xmlns:u=\"urn:av-openhome-org:service:Playlist:1\">\
+            <Value>{state}</Value></u:TransportStateResponse></s:Body></s:Envelope>"
+        )
+    }
+
+    /// let a renderer answer `may_resume()` with `status` and `body`,
+    /// and return the result and the SOAP action that it received
+    fn may_resume(openhome: bool, status: &'static str, body: String) -> (bool, String) {
+        let listener = TcpListener::bind((LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let action = read_request(&stream);
+            write!(
+                stream,
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+            action
+        });
+        let result = local_renderer(port, openhome).may_resume();
+        (result, server.join().unwrap())
+    }
+
+    #[test]
+    fn only_a_paused_renderer_may_not_resume() {
+        for (state, expected) in [
+            ("PAUSED_PLAYBACK", false),
+            ("STOPPED", true),
+            ("PLAYING", true),
+            ("TRANSITIONING", true),
+            ("NO_MEDIA_PRESENT", true),
+            ("", true),
+        ] {
+            let result = may_resume(false, "200 OK", av_state_response(state));
+            assert_eq!(result, (expected, "gettransportinfo".into()), "{state}");
+        }
+        for (state, expected) in [
+            ("Paused", false),
+            ("Stopped", true),
+            ("Playing", true),
+            ("Buffering", true),
+        ] {
+            let result = may_resume(true, "200 OK", oh_state_response(state));
+            assert_eq!(result, (expected, "transportstate".into()), "{state}");
+        }
+    }
+
+    #[test]
+    fn renderer_with_unknown_state_may_resume() {
+        for openhome in [true, false] {
+            assert!(may_resume(openhome, "500 Internal Server Error", String::new()).0);
+            assert!(may_resume(openhome, "200 OK", String::new()).0);
+            assert!(may_resume(openhome, "200 OK", "not xml".into()).0);
+            // connections are queued by the OS, but never accepted
+            let listener = TcpListener::bind((LOCALHOST, 0)).unwrap();
+            let port = listener.local_addr().unwrap().port();
+            assert!(local_renderer(port, openhome).may_resume());
+        }
+        assert!(Renderer::new(&ureq::agent()).may_resume());
     }
 
     #[test]

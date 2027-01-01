@@ -59,6 +59,7 @@ status-slimproto-disabled = SlimProto 裝置搜尋已停用
 status-loaded-config = 已載入設定 -c { $id }
 status-serving-started = 已在連接埠 { $port } 啟動服務...
 status-playing-to = 正在播放到 { $name }
+status-paused-no-resume = { $name } 已暫停，不會自動恢復播放。
 status-shutting-down = 正在關閉 { $name }
 status-dry-run-exit = 試執行（dry-run）- 正在結束...
 status-new-renderer = 在 { $addr } 找到新的播放裝置 { $name }

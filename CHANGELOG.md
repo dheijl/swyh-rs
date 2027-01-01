@@ -21,6 +21,7 @@
   - bugfix: with FLAC, a renderer that stopped reading but kept its connection open made memory usage grow without limit, the encoded data waiting to be sent is now capped. Added with the assistance of Claude.
   - a renderer that reads too slowly to keep up is now disconnected, with an error in the log, once it is about 30 seconds behind (plus the upfront buffering, if any). With LPCM/WAV/RF64 samples were silently dropped before. Added with the assistance of Claude.
   - a renderer that keeps its connection open but accepts no data is now disconnected, after 15 seconds or somewhat longer, for all streaming formats. This includes renderers that pause by no longer reading, they have to reconnect. Added with the assistance of Claude.
+  - bugfix: with "autoresume" enabled, a renderer that was paused on the device itself could start playing again when the pause ended its stream. Autoresume now first asks the renderer for its state, and leaves it alone if it is paused (the GUI button is switched off). Renderers that don't report the pause are still resumed. Added with the assistance of Claude.
   - bugfix: failing to start playing because the renderer can't be reached or doesn't respond is now reported, and the GUI button is switched off again. Previously this was treated as a success. HTTP error responses are still only logged, as the renderer may play anyway. Added with the assistance of Claude.
   - refactor(streaming): replace stream size tuple consts with BodySize struct
   - refactor(audio): simplify tpdf dithering

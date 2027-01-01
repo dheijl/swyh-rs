@@ -14,6 +14,9 @@ pub enum MessageType {
     PlayerMessage(StreamerFeedBack),
     /// outcome of a `Renderer::spawn_play()` attempt, see [`PlayOutcome`]
     PlayResult(PlayOutcome),
+    /// `Renderer::spawn_resume()` did nothing, because the renderer with this
+    /// remote address is paused
+    ResumeSkipped(EcoString),
     LogMessage(LogData),
     CaptureAborted,
     /// a SlimProto (squeezelite) client sent its `HELO` handshake

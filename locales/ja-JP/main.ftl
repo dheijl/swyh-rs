@@ -59,6 +59,7 @@ status-slimproto-disabled = SlimProto 探索は無効です
 status-loaded-config = 設定を読み込みました -c { $id }
 status-serving-started = ポート { $port } でサービスを開始しました...
 status-playing-to = { $name } に再生中
+status-paused-no-resume = { $name } は一時停止中のため、自動再開しません。
 status-shutting-down = { $name } をシャットダウン中
 status-dry-run-exit = ドライラン - 終了中...
 status-new-renderer = { $addr } で新しいレンダラー { $name } を検出

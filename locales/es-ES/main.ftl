@@ -59,6 +59,7 @@ status-slimproto-disabled = Descubrimiento SlimProto desactivado
 status-loaded-config = Configuración cargada -c { $id }
 status-serving-started = Servicio iniciado en el puerto { $port }...
 status-playing-to = Reproduciendo en { $name }
+status-paused-no-resume = { $name } está en pausa, no se reanuda automáticamente.
 status-shutting-down = Apagando { $name }
 status-dry-run-exit = Ejecución de prueba - saliendo...
 status-new-renderer = Nuevo renderizador { $name } en { $addr }

@@ -59,6 +59,7 @@ status-slimproto-disabled = SlimProto discovery uitgeschakeld
 status-loaded-config = Laden configuratie -c { $id }
 status-serving-started = Server gestart op poort { $port }...
 status-playing-to = Afspelen naar { $name }
+status-paused-no-resume = { $name } is gepauzeerd, wordt niet automatisch hervat.
 status-shutting-down = Stoppen van { $name }
 status-dry-run-exit = dry-run - einde...
 
